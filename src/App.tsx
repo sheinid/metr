@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpFromLine, Check, ChevronDown, Copy, DoorOpen, Download, FilePlus2, FolderOpen, Grid2X2, Hand, ImagePlus, Keyboard, Layers2, Maximize2, MousePointer2, PanelTop, Pencil, Plus, Redo2, RotateCw, Ruler, Settings2, Sofa, Trash2, Undo2, Wallpaper, X, BrickWall, CheckCheck, AlertCircle, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpFromLine, Check, ChevronDown, Copy, DoorOpen, Download, FilePlus2, FolderOpen, Grid2X2, Hand, ImagePlus, Keyboard, Layers2, Maximize2, MousePointer2, MoveHorizontal, PanelTop, Pencil, Plus, Redo2, RotateCw, Ruler, Settings2, Sofa, Trash2, Undo2, Wallpaper, X, BrickWall, CheckCheck, AlertCircle, SlidersHorizontal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Button, Description, Dropdown, Input, Kbd, Label, Modal as HeroModal, SearchField, Separator, Slider, Switch, Tabs, TextField, ToggleButton, ToggleButtonGroup, Toolbar, Tooltip, Toast, toast as notify } from '@heroui/react';
 import { DimensionField as NumberField, IconButton } from './components/EditorControls';
@@ -22,6 +22,7 @@ const TOOLS: { id: Tool; name: string; key: string; Icon: LucideIcon }[] = [
   { id: 'door', name: 'Дверь', key: 'D', Icon: DoorOpen },
   { id: 'window', name: 'Окно', key: 'O', Icon: PanelTop },
   { id: 'measure', name: 'Размер', key: 'M', Icon: Ruler },
+  { id: 'passage', name: 'Проход', key: 'P', Icon: MoveHorizontal },
   { id: 'pan', name: 'Рука', key: 'H', Icon: Hand },
 ];
 function loadInitial() {
@@ -99,7 +100,7 @@ export default function App() {
   const beginGesture = useCallback(() => { gesture.current = projectRef.current; }, [projectRef]);
   const endGesture = useCallback(() => { if (gesture.current) history.commit(gesture.current); gesture.current = null; }, [history.commit]);
   const notice = useCallback((message: string) => { notify(message, { timeout: 5000 }); }, []);
-  const setActiveTool = (next: Tool) => { setTool(next); if (next !== 'select') setSelection(null); };
+  const setActiveTool = (next: Tool) => { setTool(next); if (next !== 'select' && next !== 'passage') setSelection(null); };
   useEffect(() => {
     setSaveStatus('saving');
     const timer = setTimeout(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(project)); setSaveStatus('saved'); } catch { setSaveStatus('error'); } }, 450);

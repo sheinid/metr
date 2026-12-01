@@ -131,13 +131,26 @@ export function accessDiagnostics(plan:Plan,item:Furniture,room:Room) {
   };
 }
 function roomRoutes(room: Room, furniture: Furniture[], plan: Plan, required: Furniture[] = [],accessAreas?:Point[][],anyArea=false): boolean {
-  const b=roomBounds(room), step=20, wallMargin=30+Math.max(...plan.walls.map(w=>w.thickness))/2, nx=Math.ceil((b.maxX-b.minX)/step), ny=Math.ceil((b.maxY-b.minY)/step);
+  const b=roomBounds(room), step=20, nx=Math.ceil((b.maxX-b.minX)/step), ny=Math.ceil((b.maxY-b.minY)/step);
   if(nx*ny>30000) return false;
+  const wallClearances = room.vertices.map((start, index) => {
+    const nextIndex = (index + 1) % room.vertices.length;
+    const from = room.nodeIds[index], to = room.nodeIds[nextIndex];
+    const walls = plan.walls.filter(({ a, b }) => (a === from && b === to) || (a === to && b === from));
+    const thickness = Math.max(0, ...walls.map(wall => wall.thickness));
+    return { start, end: room.vertices[nextIndex], margin: 30 + thickness / 2 };
+  });
   const blocks=furniture.filter(f=>pointInPolygon(f,room.vertices)).map(f=>itemPolygon(f,30));
   const free=new Set<number>(), centers=new Map<number,Point>();
   for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
     const p={x:b.minX+(x+.5)*step,y:b.minY+(y+.5)*step};
-    if(pointInPolygon(p,room.vertices)&&room.vertices.every((a,i)=>projectPoint(p,a,room.vertices[(i+1)%room.vertices.length]).distance>=wallMargin)&&!blocks.some(poly=>pointInPolygon(p,poly))){const id=y*nx+x;free.add(id);centers.set(id,p);}
+    if (pointInPolygon(p, room.vertices) &&
+      wallClearances.every(({ start, end, margin }) => projectPoint(p, start, end).distance >= margin) &&
+      !blocks.some(poly => pointInPolygon(p, poly))) {
+      const id = y * nx + x;
+      free.add(id);
+      centers.set(id, p);
+    }
   }
   if(!free.size)return false;
   const components=new Map<number,number>(), sizes:number[]=[];

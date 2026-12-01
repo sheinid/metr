@@ -1,4 +1,4 @@
-import type { DesignBrief, Improvement, ProductOffer, PurchaseSpec } from './types.ts';
+import type { DesignBrief, Improvement, PassageCheck, ProductOffer, PurchaseSpec } from './types.ts';
 import { GOALS } from './types.ts';
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown,max=600):v is string=>typeof v==='string'&&v.length<=max;
@@ -10,8 +10,11 @@ export function isBrief(v:unknown):v is DesignBrief {
 export function isPurchase(v:unknown):v is PurchaseSpec {
   return object(v)&&text(v.id,200)&&text(v.furnitureId,200)&&text(v.name,200)&&number(v.width,10000)&&v.width>=10&&number(v.depth,10000)&&v.depth>=10&&text(v.reason)&&text(v.search)&&number(v.budget);
 }
+function isPassageCheck(v:unknown):v is PassageCheck {
+  return object(v)&&(v.status==='missing'||(v.status==='measured'&&number(v.width)&&typeof v.blocked==='boolean'));
+}
 export function isImprovement(v:unknown):v is Improvement {
-  return object(v)&&text(v.sourceId,200)&&text(v.createdAt,40)&&Number.isFinite(Date.parse(v.createdAt))&&['local','agent'].includes(String(v.engine))&&text(v.title,100)&&text(v.summary,1500)&&texts(v.tradeoffs,8)&&texts(v.changes,100)&&Array.isArray(v.purchases)&&v.purchases.length<=5&&v.purchases.every(isPurchase)&&isBrief(v.brief);
+  return object(v)&&text(v.sourceId,200)&&text(v.createdAt,40)&&Number.isFinite(Date.parse(v.createdAt))&&['local','agent'].includes(String(v.engine))&&text(v.title,100)&&text(v.summary,1500)&&texts(v.tradeoffs,8)&&texts(v.changes,100)&&Array.isArray(v.purchases)&&v.purchases.length<=5&&v.purchases.every(isPurchase)&&isBrief(v.brief)&&(v.passageCheck===undefined||isPassageCheck(v.passageCheck));
 }
 export const SHOPS=['divan.ru','hoff.ru','inmyroom.ru','thefurnish.ru','market.yandex.ru','ozon.ru'];
 export function productUrl(value:unknown):string|undefined {

@@ -4,6 +4,25 @@ import { addWall, emptyPlan, findRooms, newFurniture } from '../src/model.ts';
 import { fixture } from './planner-fixture.ts';
 import { placementIssues, usabilityIssues, diningSeat, accessDiagnostics } from '../src/planner/validation.ts';
 
+test('a thick wall outside the room does not block its route',()=>{
+  const {plan,room}=fixture();
+  const sofa=plan.furniture[0];
+  assert.deepEqual(usabilityIssues(plan,sofa,room),[]);
+
+  const withOutsideWall=addWall(plan,{x:700,y:0},{x:1000,y:0},200);
+  assert.deepEqual(usabilityIssues(withOutsideWall,sofa,findRooms(withOutsideWall)[0]),[]);
+});
+test('thickening the wall bordering a passage can close the route',()=>{
+  const {plan,room}=fixture();
+  const sofa=plan.furniture[0];
+  plan.furniture.push({...newFurniture('table',{x:293,y:250}),width:400,depth:50});
+  assert.deepEqual(usabilityIssues(plan,sofa,room),[]);
+
+  const leftWall=plan.walls.find(w=>plan.nodes[w.a].x===0&&plan.nodes[w.b].x===0)!;
+  leftWall.thickness=80;
+  assert.deepEqual(usabilityIssues(plan,sofa,room),['unreachable']);
+});
+
 function deskAndChair(rotation=0){
   const {plan,room}=fixture();
   const desk={...newFurniture('desk',{x:350,y:80}),width:100,depth:50,rotation};

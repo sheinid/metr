@@ -28,6 +28,10 @@ export interface PurchaseSpec {
   search: string;
   budget: number;
 }
+export const MIN_PASSAGE_WIDTH_CM = 60;
+export type PassageCheck =
+  | { status: 'measured'; width: number; blocked: boolean }
+  | { status: 'missing' };
 export interface Improvement {
   sourceId: string;
   createdAt: string;
@@ -38,6 +42,7 @@ export interface Improvement {
   changes: string[];
   purchases: PurchaseSpec[];
   brief: DesignBrief;
+  passageCheck?: PassageCheck;
 }
 export interface ProductOffer {
   title: string;

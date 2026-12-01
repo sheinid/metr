@@ -63,8 +63,20 @@ export default function PlannerDialog({plan,comparisonSource,agentAvailable,capa
   </Modal.Backdrop>;
 }
 function ProposalCard({plan,source,canApply,onApply,onShopping}:{plan:Plan;source?:Plan;canApply:boolean;onApply:()=>void;onShopping:()=>void}){
-  const info=plan.improvement!,tradeoffs=info.tradeoffs;
-  return <article className="proposal-card"><div className="proposal-preview">{source?<PlanComparison plan={plan} source={source}/>:<PlanPreview plan={plan}/>}</div><div className="proposal-content"><div className="proposal-budget">{info.purchases.length?`Покупки до ${money(info.purchases.reduce((n,p)=>n+p.budget,0))}`:'Без покупок'}</div><h3>{plan.name}</h3><p>{info.summary}</p><details><summary>{info.changes.length} {plural(info.changes.length,'изменение','изменения','изменений')}</summary><ul>{info.changes.map((c,i)=><li key={i}>{c}</li>)}</ul>{tradeoffs.map((t,i)=><p key={i}>{t}</p>)}</details>{info.purchases.length>0&&<Button size="sm" variant="tertiary" onPress={onShopping}>Покупки<ArrowRight size={14}/></Button>}<Button size="sm" variant="secondary" isDisabled={!canApply} onPress={onApply}>Открыть в редакторе</Button></div></article>;
+  const info=plan.improvement!,tradeoffs=info.tradeoffs,passageCheck=info.passageCheck;
+  return <article className="proposal-card">
+    <div className="proposal-preview">{source?<PlanComparison plan={plan} source={source}/>:<PlanPreview plan={plan}/>}</div>
+    <div className="proposal-content">
+      <div className="proposal-budget">{info.purchases.length?`Покупки до ${money(info.purchases.reduce((n,p)=>n+p.budget,0))}`:'Без покупок'}</div>
+      <h3>{plan.name}</h3>
+      <p>{info.summary}</p>
+      {passageCheck?.status==='measured'&&<p className="planner-muted">При подборе ширина выбранного прохода составила {passageCheck.width.toLocaleString('ru-RU',{maximumFractionDigits:2})} см.{passageCheck.blocked?' Проход перекрыт.':''}</p>}
+      {passageCheck?.status==='missing'&&<p className="planner-muted">При подборе одна или обе границы выбранного прохода оказались недоступны.</p>}
+      <details><summary>{info.changes.length} {plural(info.changes.length,'изменение','изменения','изменений')}</summary><ul>{info.changes.map((c,i)=><li key={i}>{c}</li>)}</ul>{tradeoffs.map((t,i)=><p key={i}>{t}</p>)}</details>
+      {info.purchases.length>0&&<Button size="sm" variant="tertiary" onPress={onShopping}>Покупки<ArrowRight size={14}/></Button>}
+      <Button size="sm" variant="secondary" isDisabled={!canApply} onPress={onApply}>Открыть в редакторе</Button>
+    </div>
+  </article>;
 }
 function Shopping({plan,agentAvailable}:{plan:Plan;agentAvailable:boolean}){
   const [results,setResults]=useState<Record<string,ProductSearch>>({}),[busy,setBusy]=useState<string|null>(null),[error,setError]=useState('');

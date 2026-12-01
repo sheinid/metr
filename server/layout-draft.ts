@@ -1,11 +1,14 @@
-import type { Plan, Furniture, FurnitureKind } from '../src/model.ts';
+import type { Plan, Furniture, FurnitureKind, Room } from '../src/model.ts';
 import { CATALOG, findRooms } from '../src/model.ts';
-import type { DesignBrief, PurchaseSpec } from '../src/planner/types.ts';
+import type { DesignBrief, Improvement, PurchaseSpec } from '../src/planner/types.ts';
+import { MIN_PASSAGE_WIDTH_CM } from '../src/planner/types.ts';
+import type { PassageResult } from '../src/passages.ts';
+import { measurePassage } from '../src/passages.ts';
 import { FIXED_KINDS, placementIssues, usabilityIssues, itemPolygon, useArea, polygonsOverlap, planObstacles, workspace, accessDiagnostics } from '../src/planner/validation.ts';
 import { parseProject } from '../src/storage.ts';
 import { distance, pointInPolygon, uid } from '../src/geometry.ts';
 
-export interface LayoutIssue { itemId?:string; code:string; message:string; relatedIds?:string[]; area?:{x:number;y:number}[]; access?:ReturnType<typeof accessDiagnostics> }
+export interface LayoutIssue { itemId?:string; code:string; message:string; relatedIds?:string[]; area?:{x:number;y:number}[]; access?:ReturnType<typeof accessDiagnostics>; passage?:PassageResult }
 export interface Placement { furnitureId:string; x:number; y:number; rotation:number; reason:string }
 export interface Addition { key:string; kind:FurnitureKind; name:string; x:number; y:number; rotation:number; width:number; depth:number; budget:number; reason:string; search:string }
 export interface Removal { furnitureId:string; reason:string; replacementKey:string|null }
@@ -16,6 +19,21 @@ const number=(v:unknown,max=100000):v is number=>typeof v==='number'&&Number.isF
 const pose=(v:Record<string,unknown>)=>number(v.x)&&number(v.y)&&number(v.rotation,3600);
 const angle=(a:number,b:number)=>Math.abs(((a-b+540)%360+360)%360-180);
 function same(a:Furniture,b:Furniture){return distance(a,b)<.01&&angle(a.rotation,b.rotation)<.01;}
+export function inspectSelectedPassage(plan:Plan,rooms:Room[]) {
+  const passage=plan.passage;
+  if(!passage)return;
+  const measurement=measurePassage(plan,passage);
+  if(!measurement)return {passage,measurement,inScope:false};
+  const {start,end}=measurement,middle={x:(start.x+end.x)/2,y:(start.y+end.y)/2};
+  const {a,b}=passage;
+  // У проёма между частями одной стены грань может лежать с любой стороны её оси.
+  const sharedWall=a.kind==='wall'&&b.kind==='wall'&&a.id===b.id?plan.walls.find(w=>w.id===a.id):undefined;
+  const inScope=rooms.some(room=>pointInPolygon(middle,room.vertices)||sharedWall&&room.nodeIds.some((from,index)=>{
+    const to=room.nodeIds[(index+1)%room.nodeIds.length];
+    return (sharedWall.a===from&&sharedWall.b===to)||(sharedWall.a===to&&sharedWall.b===from);
+  }));
+  return {passage,measurement,inScope};
+}
 export function inspectLayout(plan:Plan,brief:DesignBrief):LayoutIssue[] {
   const rooms=findRooms(plan).filter(r=>brief.roomIds.includes(r.id)),g=planObstacles(plan),issues:LayoutIssue[]=[];
   for(const f of plan.furniture){
@@ -76,9 +94,26 @@ export function compileDraft(source:Plan,brief:DesignBrief,value:unknown):{plan?
   if(furniture.length>100)fail('В варианте допускается до 100 предметов');
   if(!changes.length)fail('Вариант не содержит изменений');
   if(changes.length>100)fail('В одном варианте допускается до 100 изменений');
-  const plan:Plan={...structuredClone(source),id:uid(),name:draft.title,furniture,improvement:{sourceId:source.id,createdAt:new Date().toISOString(),engine:'agent',title:draft.title,summary:draft.summary,tradeoffs:draft.tradeoffs,changes,purchases:specs,brief:structuredClone(brief)}};
+  const improvement:Improvement={sourceId:source.id,createdAt:new Date().toISOString(),engine:'agent',title:draft.title,summary:draft.summary,tradeoffs:draft.tradeoffs,changes,purchases:specs,brief:structuredClone(brief)};
+  const plan:Plan={...structuredClone(source),id:uid(),name:draft.title,furniture,improvement};
+  const measurement=!issues.length&&plan.passage?measurePassage(plan,plan.passage):undefined;
+  if(!issues.length&&plan.passage){
+    improvement.passageCheck=measurement?{status:'measured',width:measurement.width,blocked:measurement.blocked}:{status:'missing'};
+  }
   if(!issues.length){try{parseProject(JSON.stringify({version:1,name:'Проверка',activeId:plan.id,variants:[plan]}));}catch{fail('Вариант не соответствует формату проекта редактора');}}
-  if(!issues.length)issues.push(...inspectLayout(plan,brief));
+  if(!issues.length){
+    if(plan.passage&&inspectSelectedPassage(source,selected)?.inScope){
+      const relatedIds=[plan.passage.a.id,plan.passage.b.id];
+      if(!measurement){
+        issues.push({code:'passage-missing',message:'Сохрани обе границы выбранного прохода.',relatedIds});
+      }else if(measurement.blocked){
+        issues.push({code:'passage-blocked',message:'Третий объект перекрывает выбранный проход.',relatedIds,passage:measurement});
+      }else if(measurement.width<MIN_PASSAGE_WIDTH_CM-1e-8){
+        issues.push({code:'passage-width',message:`Ширина выбранного прохода меньше ${MIN_PASSAGE_WIDTH_CM} см.`,relatedIds,passage:measurement});
+      }
+    }
+    issues.push(...inspectLayout(plan,brief));
+  }
   return {plan,issues};
 }
 export function draftSignature(source:Plan,plan:Plan):string {return plan.furniture.map(f=>[source.furniture.some(p=>p.id===f.id)?f.id:f.kind,f.kind,f.x,f.y,f.rotation,f.width,f.depth].join(':')).sort().join(';');}

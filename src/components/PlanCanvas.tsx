@@ -1,10 +1,13 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { Crosshair, Minus, Plus, Maximize2, MousePointer2 } from 'lucide-react';
 import type { Plan, Selection, Tool, Furniture, FurnitureKind, Opening } from '../model';
 import type { Point } from '../geometry';
 import { CATALOG, addOpening, addWall, findRooms, fitOpenings, newFurniture, moveNodes, mergeCoincidentNodes, openingsOverlap } from '../model';
 import { clamp, distance, furnitureBounds, meters, projectPoint, round, squareMeters, plural } from '../geometry';
+import { measurePassage, pickPassageEdge } from '../passages';
+import type { PassageEdge, PassageResult } from '../passages';
+import { useArea } from '../planner/validation';
 import { FurnitureGlyph } from './FurnitureGlyph';
 import { IconButton } from './EditorControls';
 
@@ -28,24 +31,49 @@ function planBounds(plan: Plan) {
   if (plan.background) points.push({ x: plan.background.x, y: plan.background.y }, { x: plan.background.x + plan.background.width, y: plan.background.y + plan.background.height });
   return points.length ? { minX: Math.min(...points.map(p => p.x)), minY: Math.min(...points.map(p => p.y)), maxX: Math.max(...points.map(p => p.x)), maxY: Math.max(...points.map(p => p.y)) } : { minX: 0, minY: 0, maxX: 900, maxY: 700 };
 }
-function Dimension({ a, b, offset = 0, zoom = 1, color = '#656b73', label }: { a: Point; b: Point; offset?: number; zoom?: number; color?: string; label?: string }) {
-  const length = distance(a, b); if (length < 1) return null;
+function Dimension({ a, b, offset = 0, zoom = 1, color = '#656b73', label, labelFill = '#fafafa', minLength = 1 }: {
+  a: Point; b: Point; offset?: number; zoom?: number; color?: string; label?: string; labelFill?: string; minLength?: number;
+}) {
+  const length = distance(a, b); if (length < minLength) return null;
+  const labelWidth = label ? Math.max(72, label.length * 7 + 12) : 72;
   const angle = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
   const flip = angle > 90 || angle < -90;
   return <g transform={`translate(${a.x} ${a.y}) rotate(${angle})`} pointerEvents="none" stroke={color} strokeWidth={.8 / zoom}>
     <path d={`M0 ${offset - 7 / zoom}v${14 / zoom}M${length} ${offset - 7 / zoom}v${14 / zoom}M0 ${offset}H${length}`} fill="none"/>
     {offset !== 0 && <path d={`M0 0V${offset}M${length} 0V${offset}`} strokeDasharray={`${3 / zoom} ${4 / zoom}`} opacity={.5}/>}
-    <g transform={`translate(${length / 2} ${offset - 7 / zoom})${flip ? ' rotate(180)' : ''}`}><rect x={-36 / zoom} y={-12 / zoom} width={72 / zoom} height={17 / zoom} fill="#fafafa" stroke="none" rx={3 / zoom}/><text textAnchor="middle" fill={color} stroke="none" fontSize={11 / zoom} fontFamily="inherit">{label ?? `${meters(length)} м`}</text></g>
+    <g transform={`translate(${length / 2} ${offset - 7 / zoom})${flip ? ' rotate(180)' : ''}`}><rect x={-labelWidth / 2 / zoom} y={-12 / zoom} width={labelWidth / zoom} height={17 / zoom} fill={labelFill} stroke="none" rx={3 / zoom}/><text textAnchor="middle" fill={color} stroke="none" fontSize={11 / zoom} fontFamily="inherit">{label ?? `${meters(length)} м`}</text></g>
   </g>;
 }
-function OpeningShape({ opening: o, plan, selected, zoom }: { opening: Opening; plan: Plan; selected?: boolean; zoom: number }) {
+function formatPassageWidth(width: number) {
+  const value = width > 0 && width < .005 ? '< 0,01' : width.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+  return value + '\u00a0см';
+}
+function PassageReading({ result, name }: { result: PassageResult | undefined; name?: string }) {
+  const contact = result?.width === 0;
+  return <p className="passage-reading" data-obstructed={contact || result?.blocked}>
+    {(name !== undefined || result) && <span className="passage-reading-name">{name ?? 'Ширина прохода'}</span>}
+    {result ? <>
+      <strong>{formatPassageWidth(result.width)}</strong>
+      {contact && <span>Касание или пересечение</span>}
+      {result.blocked && <span>Отрезок перекрыт</span>}
+    </> : <span>Границы замера недоступны</span>}
+  </p>;
+}
+function OpeningShape({ opening: o, plan, selected, zoom, passageMode, showSwing }: {
+  opening: Opening; plan: Plan; selected?: boolean; zoom: number; passageMode: boolean; showSwing: boolean;
+}) {
   const wall = plan.walls.find(w => w.id === o.wallId); if (!wall) return null;
   const a = plan.nodes[wall.a], b = plan.nodes[wall.b], angle = Math.atan2(b.y - a.y, b.x - a.x), length = distance(a, b);
   const start = { x: a.x + Math.cos(angle) * (length * o.t - o.width / 2), y: a.y + Math.sin(angle) * (length * o.t - o.width / 2) };
-  return <g data-kind="opening" data-id={o.id} transform={`translate(${start.x} ${start.y}) rotate(${angle * 180 / Math.PI})`} style={{ cursor: 'pointer' }}>
-    <rect x={-1} y={-wall.thickness / 2 - 1} width={o.width + 2} height={wall.thickness + 2} fill="#fafafa"/>
-    {o.kind === 'window' ? <g fill="none" stroke={selected ? 'var(--accent)' : '#71878b'} strokeWidth={selected ? 2.5 : 1.5}><rect width={o.width} y={-wall.thickness / 2 + 2} height={wall.thickness - 4}/><path d={`M0 0H${o.width}M${o.width / 2} ${-wall.thickness / 2}v${wall.thickness}`}/></g> : <g fill="none" stroke={selected ? 'var(--accent)' : '#7b7c72'} strokeWidth={1.3}><path d={`M0 0V${o.width * o.swing}`} strokeWidth={3}/><path d={`M${o.width} 0A${o.width} ${o.width} 0 0 ${o.swing === 1 ? 1 : 0} 0 ${o.width * o.swing}`} strokeDasharray="3 3"/></g>}
-    <rect data-editor-only="true" x={-3} y={-Math.max(wall.thickness / 2, 9 / zoom)} width={o.width + 6} height={Math.max(wall.thickness, 18 / zoom)} fill="transparent" stroke={selected ? 'var(--accent)' : 'none'} strokeWidth={1.5 / zoom} rx={2}/>
+  const leafEnd = o.width * o.swing;
+  const swingArc = `M${o.width} 0A${o.width} ${o.width} 0 0 ${o.swing === 1 ? 1 : 0} 0 ${leafEnd}`;
+  const hitHeight = passageMode ? wall.thickness : Math.max(wall.thickness, 18 / zoom);
+  const hitPadding = passageMode ? 0 : 3;
+  return <g data-kind="opening" data-id={o.id} transform={`translate(${start.x} ${start.y}) rotate(${angle * 180 / Math.PI})`} style={{ cursor: !passageMode || o.kind === 'door' ? 'pointer' : undefined }}>
+    <rect x={-1} y={-wall.thickness / 2 - 1} width={o.width + 2} height={wall.thickness + 2} fill="#fafafa" pointerEvents={passageMode ? 'none' : undefined}/>
+    {showSwing && <path data-editor-only="true" aria-hidden="true" pointerEvents="none" d={`${swingArc}L0 0Z`} fill="var(--accent)" fillOpacity={.18} stroke="var(--accent)" strokeWidth={1 / zoom}/>}
+    {o.kind === 'window' ? <g fill="none" stroke={selected ? 'var(--accent)' : '#71878b'} strokeWidth={selected ? 2.5 : 1.5}><rect width={o.width} y={-wall.thickness / 2 + 2} height={wall.thickness - 4}/><path d={`M0 0H${o.width}M${o.width / 2} ${-wall.thickness / 2}v${wall.thickness}`}/></g> : <g fill="none" stroke={selected ? 'var(--accent)' : '#7b7c72'} strokeWidth={1.3}><path d={`M0 0V${leafEnd}`} strokeWidth={3}/><path d={swingArc} strokeDasharray="3 3" pointerEvents={passageMode ? 'none' : undefined}/></g>}
+    <rect data-editor-only="true" x={-hitPadding} y={-hitHeight / 2} width={o.width + 2 * hitPadding} height={hitHeight} fill="transparent" pointerEvents={passageMode ? 'fill' : undefined} stroke={selected ? 'var(--accent)' : 'none'} strokeWidth={1.5 / zoom} rx={2}/>
   </g>;
 }
 export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(props, forwardedRef) {
@@ -58,6 +86,11 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
   const [measurement, setMeasurement] = useState<{ a: Point; b: Point } | null>(null), [space, setSpace] = useState(false);
   const [isDragging, setDragging] = useState(false);
   const [catalogPreview, setCatalogPreview] = useState<Furniture | null>(null);
+  const [passageStart, setPassageStart] = useState<{ edge: PassageEdge; point: Point } | null>(null);
+  const passageMode = tool === 'passage', passage = plan.passage ?? ghost?.passage;
+  const passageResult = useMemo(() => passage ? measurePassage(plan, passage) : undefined, [plan, passage]);
+  const comparisonPlan = passage ? ghost : undefined;
+  const comparisonResult = useMemo(() => comparisonPlan && passage ? measurePassage(comparisonPlan, passage) : undefined, [comparisonPlan, passage]);
   const rooms = findRooms(plan), bounds = planBounds(plan), area = rooms.reduce((sum, r) => sum + r.area, 0);
   const fit = () => {
     const rect = containerRef.current?.getBoundingClientRect(); if (!rect) return;
@@ -75,11 +108,12 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
   }, []);
   useEffect(() => { fit(); setAnchor(null); setMeasurement(null); setCatalogPreview(null); }, [plan.id]);
   useEffect(() => { setAnchor(null); setMeasurement(null); }, [tool]);
+  useEffect(() => { setPassageStart(null); }, [plan, tool]);
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input,textarea,select,[contenteditable]')) return;
       if (e.code === 'Space' && !(e.target as Element).closest('button,a[href],[role=button],[role=slider],[role=switch],[role=radio],[role=tab],[role=menuitem],[role=checkbox]')) { e.preventDefault(); setSpace(true); }
-      if (e.code === 'Escape') { setAnchor(null); setMeasurement(null); if (drag.current && drag.current.type !== 'pan') { onChange(() => drag.current && drag.current.type !== 'pan' ? drag.current.base : planRef.current, false); onEnd(); } drag.current = null; setDragging(false); }
+      if (e.code === 'Escape') { setAnchor(null); setMeasurement(null); setPassageStart(null); if (drag.current && drag.current.type !== 'pan') { onChange(() => drag.current && drag.current.type !== 'pan' ? drag.current.base : planRef.current, false); onEnd(); } drag.current = null; setDragging(false); }
     };
     const keyup = (e: KeyboardEvent) => { if (e.code === 'Space') setSpace(false); };
     const blur = () => setSpace(false);
@@ -161,16 +195,54 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
       } finally { URL.revokeObjectURL(url); }
     },
   }));
+  const passageClick = (event: ReactMouseEvent<SVGSVGElement>) => {
+    if (space || event.button !== 0) return;
+    const target = (event.target as Element).closest('[data-kind]');
+    const kind = target?.getAttribute('data-kind'), id = target?.getAttribute('data-id');
+    if (id == null) return;
+    if (kind === 'opening') {
+      if (plan.openings.some(o => o.id === id && o.kind === 'door')) onSelect({ kind, id });
+      return;
+    }
+    if (kind !== 'wall' && kind !== 'furniture') return;
+    const point = toWorld(event), edge = pickPassageEdge(plan, kind, id, point);
+    if (!edge) return;
+    if (!passageStart) { setPassageStart({ edge, point }); return; }
+    const next = { a: passageStart.edge, b: edge };
+    if (!measurePassage(plan, next)) {
+      onNotice('Выберите другой участок стены или другой предмет');
+      return;
+    }
+    onChange(current => {
+      if (current.id !== plan.id || (current !== plan && !measurePassage(current, next))) return current;
+      return { ...current, passage: next };
+    });
+    setPassageStart(null);
+  };
   const pointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button === 2) return;
+    const pans = tool === 'pan' || space || event.button === 1;
+    if (passageMode && !pans) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const p = toWorld(event), screen = toScreen(event), target = event.target as Element;
-    if (tool === 'pan' || space || event.button === 1) { drag.current = { type: 'pan', screen, view }; setDragging(true); return; }
+    if (pans) { drag.current = { type: 'pan', screen: toScreen(event), view }; setDragging(true); return; }
+    const p = toWorld(event), target = event.target as Element;
     let point = snapPoint(p, event.altKey);
     if ((tool === 'wall' || tool === 'measure' || tool === 'calibrate') && anchor && event.shiftKey) {
       if (Math.abs(point.x - anchor.x) > Math.abs(point.y - anchor.y)) point = { ...point, y: anchor.y }; else point = { ...point, x: anchor.x };
     }
-    if (tool === 'wall') { onSelect(null); if (!anchor) setAnchor(point); else if (distance(anchor, point) >= 10) { onChange(current => addWall(current, anchor, point)); setAnchor(point); } return; }
+    if (tool === 'wall') {
+      onSelect(null);
+      if (!anchor) setAnchor(point);
+      else if (distance(anchor, point) >= 10) {
+        const next = addWall(plan, anchor, point);
+        if (next === plan) onNotice('Стена пересекает проём. Выберите другую точку');
+        else {
+          onChange(() => next);
+          setAnchor(point);
+        }
+      }
+      return;
+    }
     if (tool === 'measure' || tool === 'calibrate') {
       if (!anchor) { setAnchor(point); setMeasurement(null); } else if (distance(anchor, point) > 1) { if (tool === 'calibrate') onCalibrate(anchor, point); else setMeasurement({ a: anchor, b: point }); setAnchor(null); }
       return;
@@ -190,7 +262,9 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
     } else onSelect(null);
   };
   const pointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const p = toWorld(event), d = drag.current;
+    const d = drag.current;
+    if (passageMode && !d) return;
+    const p = toWorld(event);
     let point = snapPoint(p, event.altKey, d?.type === 'node' ? [d.id] : []);
     if (anchor && event.shiftKey) point = Math.abs(point.x - anchor.x) > Math.abs(point.y - anchor.y) ? { ...point, y: anchor.y } : { ...point, x: anchor.x };
     setHover(point);
@@ -230,9 +304,19 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
   };
   const selectedFurniture = selection?.kind === 'furniture' ? plan.furniture.find(f => f.id === selection.id) : undefined;
   const selectedWall = selection?.kind === 'wall' ? plan.walls.find(w => w.id === selection.id) : undefined;
+  const swingDoor = passageMode && selection?.kind === 'opening'
+    ? plan.openings.find(o => o.id === selection.id && o.kind === 'door') : undefined;
+  const passageTargets = [selection, passageStart?.edge, passage?.a, passage?.b];
+  const wardrobeZones = passageMode ? plan.furniture.flatMap(item => {
+    if (item.kind !== 'wardrobe' || !passageTargets.some(edge => edge?.kind === 'furniture' && edge.id === item.id)) return [];
+    const points = useArea(item);
+    return points ? [{ id: item.id, points }] : [];
+  }) : [];
+  const passageColor = passageResult?.blocked || passageResult?.width === 0 ? 'var(--danger)' : 'var(--accent)';
+  const furnitureHitPadding = passageMode ? 0 : 2;
   const hint = tool === 'wall' ? anchor ? 'Выберите конец стены · Shift — прямой угол · Esc — закончить' : 'Нажмите, чтобы начать стену · Shift — прямой угол' : tool === 'door' || tool === 'window' ? 'Нажмите на стену, чтобы разместить проём' : tool === 'measure' || tool === 'calibrate' ? anchor ? 'Выберите вторую точку' : 'Выберите первую точку' : 'Пробел + перетаскивание — панорама · Колесо — масштаб';
   return <div className={`canvas-container tool-${tool}${space ? ' space-pan' : ''}${isDragging ? ' dragging' : ''}`} ref={containerRef}>
-    <svg ref={svgRef} className="plan-svg" aria-label="План квартиры" role="application" tabIndex={0} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onContextMenu={e => e.preventDefault()} onDragOver={e => { if (e.dataTransfer.types.includes('metr/furniture')) e.preventDefault(); }} onDrop={e => {
+    <svg ref={svgRef} className="plan-svg" aria-label="План квартиры" role="application" tabIndex={0} onClick={passageMode ? passageClick : undefined} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onContextMenu={e => e.preventDefault()} onDragOver={e => { if (e.dataTransfer.types.includes('metr/furniture')) e.preventDefault(); }} onDrop={e => {
       const kind = e.dataTransfer.getData('metr/furniture');
       if (CATALOG.some(item => item.kind === kind)) { e.preventDefault(); dropFurniture(kind as FurnitureKind, e); }
     }}>
@@ -243,19 +327,22 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
         {rooms.map(room => <polygon key={room.id} data-kind="room" data-id={room.id} points={room.vertices.map(p => `${p.x},${p.y}`).join(' ')} fill={selection?.id === room.id ? 'var(--accent-soft)' : room.label?.color ?? '#efeee8'} fillOpacity={plan.background ? .45 : 1} stroke="none"/>)}
         {ghost && <g data-editor-only="true" opacity={.38} pointerEvents="none">{ghost.walls.map(w => <line key={w.id} x1={ghost.nodes[w.a].x} y1={ghost.nodes[w.a].y} x2={ghost.nodes[w.b].x} y2={ghost.nodes[w.b].y} stroke="#9b78ab" strokeWidth={w.thickness} strokeDasharray="10 6"/>)}{ghost.furniture.map(f => <g key={f.id} transform={`translate(${f.x} ${f.y}) rotate(${f.rotation})`}><rect x={-f.width / 2} y={-f.depth / 2} width={f.width} height={f.depth} rx={5} fill="#c8a6db" stroke="#79508e" strokeWidth={2} strokeDasharray="6 4"/></g>)}</g>}
         {plan.furniture.map(f => <g key={f.id} data-kind="furniture" data-id={f.id} transform={`translate(${f.x} ${f.y}) rotate(${f.rotation})`} style={{ cursor: tool === 'select' ? 'move' : undefined }}>
-          <rect x={-f.width / 2 - 2} y={-f.depth / 2 - 2} width={f.width + 4} height={f.depth + 4} fill="transparent"/>
+          <rect x={-f.width / 2 - furnitureHitPadding} y={-f.depth / 2 - furnitureHitPadding} width={f.width + 2 * furnitureHitPadding} height={f.depth + 2 * furnitureHitPadding} fill="transparent"/>
           <FurnitureGlyph item={f}/>
         </g>)}
-        {plan.walls.map(w => <g key={w.id} data-kind="wall" data-id={w.id} style={{ cursor: tool === 'select' ? 'move' : undefined }}><line x1={plan.nodes[w.a].x} y1={plan.nodes[w.a].y} x2={plan.nodes[w.b].x} y2={plan.nodes[w.b].y} stroke={selection?.id === w.id ? 'var(--accent)' : '#464a43'} strokeWidth={w.thickness} strokeLinecap="square"/><line data-editor-only="true" x1={plan.nodes[w.a].x} y1={plan.nodes[w.a].y} x2={plan.nodes[w.b].x} y2={plan.nodes[w.b].y} stroke="transparent" strokeWidth={Math.max(w.thickness, 14 / view.zoom)}/></g>)}
-        {plan.openings.map(o => <OpeningShape key={o.id} opening={o} plan={plan} selected={selection?.id === o.id} zoom={view.zoom}/>)}
+        {plan.walls.map(w => <g key={w.id} data-kind="wall" data-id={w.id} style={{ cursor: tool === 'select' ? 'move' : undefined }}><line x1={plan.nodes[w.a].x} y1={plan.nodes[w.a].y} x2={plan.nodes[w.b].x} y2={plan.nodes[w.b].y} stroke={selection?.id === w.id ? 'var(--accent)' : '#464a43'} strokeWidth={w.thickness} strokeLinecap="square"/><line data-editor-only="true" x1={plan.nodes[w.a].x} y1={plan.nodes[w.a].y} x2={plan.nodes[w.b].x} y2={plan.nodes[w.b].y} stroke="transparent" strokeWidth={Math.max(w.thickness, 14 / view.zoom)} pointerEvents={passageMode ? 'none' : undefined}/></g>)}
+        {plan.openings.map(o => <OpeningShape key={o.id} opening={o} plan={plan} selected={selection?.id === o.id} zoom={view.zoom} passageMode={passageMode} showSwing={swingDoor?.id === o.id}/>)}
+        {wardrobeZones.map(({ id, points }) => <polygon key={id} data-editor-only="true" aria-hidden="true" pointerEvents="none"
+          points={points.map(p => `${p.x},${p.y}`).join(' ')} fill="var(--warning-soft)" fillOpacity={.65}
+          stroke="var(--warning-soft-foreground)" strokeWidth={1.5 / view.zoom} strokeDasharray={`${5 / view.zoom} ${3 / view.zoom}`}/>)}
         {rooms.map((room, index) => { const p = room.label ?? room.center; return <g key={`label-${room.id}`} data-room-label="true" pointerEvents="none" transform={`translate(${p.x} ${p.y})`} fill="#515a52" fontFamily="system-ui, sans-serif" textAnchor="middle"><text data-room-name="true" y={(view.zoom < .35 ? 2 : -2) / view.zoom} fontSize={(view.zoom < .35 ? 8 : 11) / view.zoom} fontWeight={500}>{room.label?.name ?? `Комната ${index + 1}`}</text><text data-room-area="true" display={view.zoom < .35 ? 'none' : undefined} y={11 / view.zoom} fontSize={9 / view.zoom} fill="#626b63">{squareMeters(room.area)} м²</text></g>; })}
         {dimensions && plan.walls.length > 0 && <><Dimension a={{ x: bounds.minX, y: bounds.minY }} b={{ x: bounds.maxX, y: bounds.minY }} offset={-50 / view.zoom} zoom={view.zoom}/><Dimension a={{ x: bounds.minX, y: bounds.maxY }} b={{ x: bounds.minX, y: bounds.minY }} offset={-50 / view.zoom} zoom={view.zoom}/></>}
         {catalogPreview && <g data-editor-only="true" data-catalog-preview="true" pointerEvents="none" transform={`translate(${catalogPreview.x} ${catalogPreview.y})`} opacity={.8}>
           <FurnitureGlyph item={catalogPreview}/>
           <rect x={-catalogPreview.width / 2 - 3 / view.zoom} y={-catalogPreview.depth / 2 - 3 / view.zoom} width={catalogPreview.width + 6 / view.zoom} height={catalogPreview.depth + 6 / view.zoom} rx={4 / view.zoom} fill="none" stroke="var(--accent)" strokeWidth={1.5 / view.zoom} strokeDasharray={`${5 / view.zoom} ${3 / view.zoom}`}/>
         </g>}
-        {selectedWall && <g data-editor-only="true"><Dimension a={plan.nodes[selectedWall.a]} b={plan.nodes[selectedWall.b]} offset={-25 / view.zoom - selectedWall.thickness / 2} zoom={view.zoom} color="var(--accent)"/>{[selectedWall.a, selectedWall.b].map(id => <circle key={id} data-node={id} cx={plan.nodes[id].x} cy={plan.nodes[id].y} r={6 / view.zoom} fill="#ffffff" stroke="var(--accent)" strokeWidth={2 / view.zoom} style={{ cursor: 'crosshair' }}/>)}</g>}
-        {selectedFurniture && <g data-editor-only="true" data-kind="furniture" data-id={selectedFurniture.id} transform={`translate(${selectedFurniture.x} ${selectedFurniture.y}) rotate(${selectedFurniture.rotation})`}>
+        {selectedWall && !passageMode && <g data-editor-only="true"><Dimension a={plan.nodes[selectedWall.a]} b={plan.nodes[selectedWall.b]} offset={-25 / view.zoom - selectedWall.thickness / 2} zoom={view.zoom} color="var(--accent)"/>{[selectedWall.a, selectedWall.b].map(id => <circle key={id} data-node={id} cx={plan.nodes[id].x} cy={plan.nodes[id].y} r={6 / view.zoom} fill="#ffffff" stroke="var(--accent)" strokeWidth={2 / view.zoom} style={{ cursor: 'crosshair' }}/>)}</g>}
+        {selectedFurniture && !passageMode && <g data-editor-only="true" data-kind="furniture" data-id={selectedFurniture.id} transform={`translate(${selectedFurniture.x} ${selectedFurniture.y}) rotate(${selectedFurniture.rotation})`}>
           <rect x={-selectedFurniture.width / 2 - 5 / view.zoom} y={-selectedFurniture.depth / 2 - 5 / view.zoom} width={selectedFurniture.width + 10 / view.zoom} height={selectedFurniture.depth + 10 / view.zoom} fill="none" stroke="var(--accent)" strokeWidth={1.5 / view.zoom}/>
           {[-1,1].flatMap(x => [-1,1].map(y => <rect key={`${x}-${y}`} data-resize={JSON.stringify({x,y})} x={x * selectedFurniture.width / 2 - 4 / view.zoom} y={y * selectedFurniture.depth / 2 - 4 / view.zoom} width={8 / view.zoom} height={8 / view.zoom} fill="#ffffff" stroke="var(--accent)" strokeWidth={1.5 / view.zoom} style={{ cursor: x === y ? 'nwse-resize' : 'nesw-resize' }}/>))}
           <path d={`M0 ${-selectedFurniture.depth / 2}v${-27 / view.zoom}`} stroke="var(--accent)" strokeWidth={1 / view.zoom}/><circle data-rotate="true" cx={0} cy={-selectedFurniture.depth / 2 - 30 / view.zoom} r={5 / view.zoom} fill="#ffffff" stroke="var(--accent)" strokeWidth={1.5 / view.zoom} style={{ cursor: 'grab' }}/>
@@ -263,11 +350,29 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
         </g>}
         {anchor && hover && <g data-editor-only="true" pointerEvents="none"><line x1={anchor.x} y1={anchor.y} x2={hover.x} y2={hover.y} stroke="var(--accent)" strokeWidth={tool === 'wall' ? 14 : 1.5 / view.zoom} strokeDasharray={tool === 'wall' ? 'none' : '5 4'} opacity={.6}/><circle cx={anchor.x} cy={anchor.y} r={4 / view.zoom} fill="var(--accent)"/><circle cx={hover.x} cy={hover.y} r={4 / view.zoom} fill="#ffffff" stroke="var(--accent)" strokeWidth={1.5 / view.zoom}/><Dimension a={anchor} b={hover} offset={-25 / view.zoom} zoom={view.zoom} color="var(--accent)"/></g>}
         {measurement && <g data-editor-only="true"><Dimension a={measurement.a} b={measurement.b} zoom={view.zoom} color="var(--accent)"/><circle cx={measurement.a.x} cy={measurement.a.y} r={3 / view.zoom} fill="var(--accent)"/><circle cx={measurement.b.x} cy={measurement.b.y} r={3 / view.zoom} fill="var(--accent)"/></g>}
+        {passageResult && <g data-editor-only="true" aria-hidden="true" pointerEvents="none">
+          {passageResult.width > 0 && <Dimension a={passageResult.start} b={passageResult.end} zoom={view.zoom} minLength={0}
+            color={passageColor} labelFill="var(--surface)" label={formatPassageWidth(passageResult.width)}/>}
+          <circle cx={passageResult.start.x} cy={passageResult.start.y} r={(passageResult.width === 0 ? 5 : 3.5) / view.zoom}
+            fill="var(--surface)" stroke={passageColor} strokeWidth={2 / view.zoom}/>
+          {passageResult.width > 0 && <circle cx={passageResult.end.x} cy={passageResult.end.y} r={3.5 / view.zoom}
+            fill="var(--surface)" stroke={passageColor} strokeWidth={2 / view.zoom}/>}
+        </g>}
+        {passageStart && <circle data-editor-only="true" aria-hidden="true" pointerEvents="none"
+          cx={passageStart.point.x} cy={passageStart.point.y} r={4 / view.zoom}
+          fill="var(--accent)" stroke="var(--surface)" strokeWidth={2 / view.zoom}/>}
       </g>
     </svg>
     <div className="canvas-meta"><strong>Планировка</strong><span>{rooms.length ? `${rooms.length} ${plural(rooms.length, 'помещение', 'помещения', 'помещений')} · ${squareMeters(area)} м²` : 'Стены и размеры в сантиметрах'}</span></div>
     {ghost && <div className="comparison-badge"><span/>Наложение: {ghost.name}</div>}
-    {plan.walls.length === 0 && !plan.background && <div className="empty-canvas"><MousePointer2 size={28}/><h2>Новый план</h2><p>Выберите «Стена» и отметьте углы комнаты.<br/>Готовый чертёж можно загрузить как подложку.</p></div>}
+    {(passageMode || passage) && <div className="passage-panel" role="status">
+      {passage && <PassageReading result={passageResult} name={comparisonPlan ? plan.name : undefined}/>}
+      {comparisonPlan && <PassageReading result={comparisonResult} name={comparisonPlan.name}/>}
+      {passageMode && <p>{passageStart ? 'Выберите второй участок стены или предмет' : 'Выберите участок стены или предмет'}</p>}
+      {swingDoor && <p className="passage-zone-label">Зона поворота двери</p>}
+      {wardrobeZones.length > 0 && <p className="passage-zone-label passage-zone-label--wardrobe">Модельная зона доступа к шкафу</p>}
+    </div>}
+    {plan.walls.length === 0 && plan.furniture.length === 0 && !plan.background && <div className="empty-canvas"><MousePointer2 size={28}/><h2>Новый план</h2><p>Выберите «Стена» и отметьте углы комнаты.<br/>Готовый чертёж можно загрузить как подложку.</p></div>}
     <div className="canvas-hint"><Crosshair size={13}/><span>{hint}</span></div>
     <div className="zoom-controls"><IconButton label="Уменьшить" onPress={() => zoomAt(1 / 1.2)}><Minus size={15}/></IconButton><span>{Math.round(view.zoom * 100)}%</span><IconButton label="Увеличить" onPress={() => zoomAt(1.2)}><Plus size={15}/></IconButton><i/><IconButton label="Показать весь план" onPress={fit}><Maximize2 size={15}/></IconButton></div>
   </div>;

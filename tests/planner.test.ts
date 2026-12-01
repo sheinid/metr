@@ -45,6 +45,31 @@ test('use space and the route from an entrance are checked',()=>{
  const empty=fixture();empty.plan.furniture=[];const blocked=compileDraft(empty.plan,empty.brief,draft()).plan!;
  blocked.furniture.push({...newFurniture('wardrobe',{x:250,y:230}),width:460,depth:40});assert.ok(usabilityIssues(blocked,blocked.furniture[0],empty.room).includes('unreachable'));
 });
+test('the planner accepts 60 cm after rotation and rejects a narrower measured passage', () => {
+  const { plan, brief } = fixture();
+  const proposal = draft(), sofa = plan.furniture[0];
+  const wall = plan.walls.find(w => plan.nodes[w.a].y === 0 && plan.nodes[w.b].y === 0)!;
+  const rotation = Math.atan2(3, 4);
+  const degrees = rotation * 180 / Math.PI;
+  const rotate = ({ x, y }: { x: number; y: number }) => ({
+    x: x * Math.cos(rotation) - y * Math.sin(rotation),
+    y: x * Math.sin(rotation) + y * Math.cos(rotation),
+  });
+  for (const [id, point] of Object.entries(plan.nodes)) plan.nodes[id] = rotate(point);
+  Object.assign(proposal.additions[0], rotate(proposal.additions[0]), { rotation: degrees });
+  plan.passage = { a: { kind: 'wall', id: wall.id, t: 0.3 }, b: { kind: 'furniture', id: sofa.id } };
+  const furnitureY = wall.thickness / 2 + sofa.depth / 2 + 60;
+  Object.assign(sofa, rotate({ x: 150, y: furnitureY }), { rotation: degrees + 360 });
+
+  const accepted = compileDraft(plan, brief, proposal);
+  assert.deepEqual(accepted.issues, []);
+  const passageCheck = accepted.plan?.improvement?.passageCheck;
+  assert.equal(passageCheck?.status, 'measured');
+  assert.ok(Math.abs(passageCheck.width - 60) < 1e-8);
+
+  Object.assign(sofa, rotate({ x: 150, y: furnitureY - 0.001 }));
+  assert.deepEqual(compileDraft(plan, brief, proposal).issues.map(issue => issue.code), ['passage-width']);
+});
 test('rotated item overlap is checked using the actual polygons',()=>{
  assert.ok(polygonsOverlap(itemPolygon({x:0,y:0,width:100,depth:20,rotation:45}),itemPolygon({x:0,y:0,width:100,depth:20,rotation:-45})));
  assert.ok(!polygonsOverlap(itemPolygon({x:0,y:0,width:20,depth:20,rotation:45}),itemPolygon({x:100,y:100,width:20,depth:20,rotation:45})));

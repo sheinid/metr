@@ -1,3 +1,4 @@
+import type { Passage, PassageEdge } from './passages.ts';
 import type { Improvement } from './planner/types.ts';
 import { distance, intersection, polygonArea, polygonInteriorPoint, projectPoint, samePoint, uid, clamp, pointInPolygon } from './geometry.ts';
 import type { Point } from './geometry.ts';
@@ -8,11 +9,11 @@ export type FurnitureKind = 'sofa' | 'bed' | 'table' | 'dining' | 'chair' | 'war
 export interface Furniture { id: string; kind: FurnitureKind; name: string; x: number; y: number; width: number; depth: number; rotation: number; color: string; url: string }
 export interface RoomLabel { id: string; x: number; y: number; name: string; color: string }
 export interface Background { src: string; x: number; y: number; width: number; height: number; opacity: number }
-export interface Plan { id: string; name: string; nodes: Record<string, Point>; walls: Wall[]; openings: Opening[]; furniture: Furniture[]; labels: RoomLabel[]; background?: Background; improvement?: Improvement }
+export interface Plan { id: string; name: string; nodes: Record<string, Point>; walls: Wall[]; openings: Opening[]; furniture: Furniture[]; labels: RoomLabel[]; background?: Background; improvement?: Improvement; passage?: Passage }
 export interface Project { version: 1; name: string; activeId: string; variants: Plan[] }
 export interface Room { id: string; vertices: Point[]; nodeIds: string[]; area: number; center: Point; label?: RoomLabel }
 export type Selection = { kind: 'wall' | 'opening' | 'furniture' | 'room'; id: string } | null;
-export type Tool = 'select' | 'wall' | 'door' | 'window' | 'measure' | 'pan' | 'calibrate';
+export type Tool = 'select' | 'wall' | 'door' | 'window' | 'measure' | 'passage' | 'pan' | 'calibrate';
 export const PALETTE = ['#d7bda0', '#b7c9b4', '#aebfc9', '#c8b5c9', '#e4d7b8', '#d4d2cb'];
 export const CATALOG: { kind: FurnitureKind; name: string; width: number; depth: number; color: string; category: string }[] = [
   { kind: 'sofa', name: 'Диван', width: 240, depth: 95, color: '#b7c9b4', category: 'Гостиная' },
@@ -80,17 +81,33 @@ export function addWall(source: Plan, a: Point, b: Point, thickness = 14): Plan 
     const c = source.nodes[wall.a], d = source.nodes[wall.b], points = [c, d];
     const crossing = intersection(a, b, c, d);
     if (crossing) { points.push(crossing); candidatePoints.push(crossing); }
-    for (const p of [a, b]) if (projectPoint(p, c, d).distance < 0.1) points.push(p);
+    for (const p of [a, b]) {
+      const projected = projectPoint(p, c, d);
+      if (projected.distance < 0.1) points.push(projected);
+    }
     for (const p of [c, d]) if (projectPoint(p, a, b).distance < 0.1) candidatePoints.push(p);
     const sorted = points.map(p => ({ p, t: projectPoint(p, c, d).t })).sort((l, r) => l.t - r.t).filter((entry, i, arr) => !i || entry.t - arr[i - 1].t > 1e-6);
+    const wallOpenings = source.openings.filter(o => o.wallId === wall.id);
+    const wallLength = distance(c, d);
+    const crossesOpening = sorted.slice(1, -1).some(({ t }) => wallOpenings.some(o =>
+      Math.abs(o.t - t) * wallLength + 1e-6 < o.width / 2,
+    ));
+    if (crossesOpening) return source;
+
     for (let i = 0; i < sorted.length - 1; i++) {
-      const lo = sorted[i], hi = sorted[i + 1], length = distance(lo.p, hi.p);
+      const lo = sorted[i], hi = sorted[i + 1];
       const id = i === 0 ? wall.id : uid();
       rebuilt.push({ ...wall, id, a: nodeAt(lo.p), b: nodeAt(hi.p) });
-      for (const o of source.openings.filter(o => o.wallId === wall.id)) {
-        if (o.t >= lo.t && (o.t < hi.t || i === sorted.length - 2) && length >= 25) {
-          const width = Math.min(o.width, length - 4), margin = width / (2 * length) + 1 / length;
-          openings.push({ ...o, wallId: id, width, t: clamp((o.t - lo.t) / (hi.t - lo.t), margin, 1 - margin) });
+      const inSegment = (t: number) => t >= lo.t && (t < hi.t || i === sorted.length - 2);
+      for (const o of wallOpenings) {
+        if (inSegment(o.t)) openings.push({ ...o, wallId: id, t: (o.t - lo.t) / (hi.t - lo.t) });
+      }
+      if (source.passage && plan.passage && sorted.length > 2) {
+        for (const key of ['a', 'b'] as const) {
+          const edge = source.passage[key];
+          if (edge.kind === 'wall' && edge.id === wall.id && inSegment(edge.t)) {
+            plan.passage[key] = { ...edge, id, t: clamp((edge.t - lo.t) / (hi.t - lo.t), 0, 1) };
+          }
         }
       }
     }
@@ -115,6 +132,9 @@ export function removeSelection(plan: Plan, selection: Selection): Plan {
   }
   if (selection.kind === 'furniture') next.furniture = next.furniture.filter(f => f.id !== selection.id);
   if (selection.kind === 'opening') next.openings = next.openings.filter(o => o.id !== selection.id);
+  if (next.passage && [next.passage.a, next.passage.b].some(edge => edge.kind === selection.kind && edge.id === selection.id)) {
+    delete next.passage;
+  }
   return next;
 }
 export function resizeWall(plan: Plan, wallId: string, length: number): Plan {
@@ -144,14 +164,26 @@ export function mergeCoincidentNodes(plan: Plan): Plan {
     const match = Object.entries(nodes).find(([, q]) => samePoint(p, q));
     if (match) aliases[id] = match[0]; else { nodes[id] = p; aliases[id] = id; }
   }
-  const walls: Wall[] = [], wallAliases: Record<string, { id: string; reverse: boolean }> = {};
+  const walls: Wall[] = [], wallAliases = new Map<string, { id: string; reverse: boolean }>();
   for (const wall of plan.walls) {
     const next = { ...wall, a: aliases[wall.a], b: aliases[wall.b] };
     if (next.a === next.b) continue;
     const existing = walls.find(w => w.a === next.a && w.b === next.b || w.a === next.b && w.b === next.a);
-    if (existing) wallAliases[wall.id] = { id: existing.id, reverse: existing.a !== next.a }; else walls.push(next);
+    if (existing) wallAliases.set(wall.id, { id: existing.id, reverse: existing.a !== next.a }); else walls.push(next);
   }
-  const candidate = { ...plan, nodes, walls, openings: plan.openings.map(o => wallAliases[o.wallId] ? { ...o, wallId: wallAliases[o.wallId].id, t: wallAliases[o.wallId].reverse ? 1 - o.t : o.t } : o) };
+  const openings = plan.openings.map(o => {
+    const alias = wallAliases.get(o.wallId);
+    return alias ? { ...o, wallId: alias.id, t: alias.reverse ? 1 - o.t : o.t } : o;
+  });
+  const candidate = { ...plan, nodes, walls, openings };
+  if (plan.passage && wallAliases.size) {
+    const remapEdge = (edge: PassageEdge): PassageEdge => {
+      if (edge.kind !== 'wall') return edge;
+      const alias = wallAliases.get(edge.id);
+      return alias ? { ...edge, id: alias.id, t: alias.reverse ? 1 - edge.t : edge.t } : edge;
+    };
+    candidate.passage = { a: remapEdge(plan.passage.a), b: remapEdge(plan.passage.b) };
+  }
   return openingsOverlap(candidate) ? plan : candidate;
 }
 export function fitOpenings(plan: Plan): Plan {
