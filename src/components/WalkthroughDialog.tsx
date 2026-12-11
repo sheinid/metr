@@ -8,6 +8,7 @@ import type { WalkthroughGeometry, WalkthroughStart } from '../walkthrough/geome
 import type { WalkthroughScene } from '../walkthrough/scene';
 
 type Direction = 'forward' | 'back' | 'left' | 'right' | 'turnLeft' | 'turnRight';
+type Control = { direction: Direction; held: boolean; secondsRemaining: number };
 const keys: Partial<Record<string, Direction>> = {
   KeyW: 'forward', ArrowUp: 'forward',
   KeyS: 'back', ArrowDown: 'back',
@@ -30,12 +31,23 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
   const stage = useRef<HTMLDivElement>(null);
   const marker = useRef<SVGGElement>(null);
   const pose = useRef({ ...start, pitch: START_PITCH });
-  const heldKeys = useRef(new Map<string, Direction>());
-  const heldButtons = useRef(new Set<Direction>());
+  const controls = useRef(new Map<string, Control>());
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const requestFrame = useRef<() => void>(() => {});
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable' | 'load-error'>('loading');
   const [roomName, setRoomName] = useState('');
+
+  const startControl = useCallback((id: string, direction: Direction, minimumSeconds: number) => {
+    if (controls.current.get(id)?.held) return;
+    controls.current.set(id, { direction, held: true, secondsRemaining: minimumSeconds });
+    requestFrame.current();
+  }, []);
+  const endControl = useCallback((id: string) => {
+    const control = controls.current.get(id);
+    if (!control) return;
+    control.held = false;
+    if (control.secondsRemaining <= 0) controls.current.delete(id);
+  }, []);
 
   const advance = useCallback((directions: Set<Direction>, seconds: number) => {
     const current = pose.current;
@@ -70,14 +82,16 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
     function draw(now: number) {
       frame = 0;
       if (!scene) return;
-      const directions = new Set([...heldKeys.current.values(), ...heldButtons.current]);
-      if (directions.size) {
-        advance(directions, last ? Math.min((now - last) / 1000, 0.05) : 0);
-        last = now;
-        request();
-      } else {
-        last = 0;
+      const directions = new Set<Direction>();
+      const seconds = last ? Math.min((now - last) / 1000, 0.05) : 1 / 60;
+      for (const [id, control] of controls.current) {
+        directions.add(control.direction);
+        control.secondsRemaining -= seconds;
+        if (!control.held && control.secondsRemaining <= 0) controls.current.delete(id);
       }
+      if (directions.size) advance(directions, seconds);
+      last = controls.current.size ? now : 0;
+      if (last) request();
       const current = pose.current;
       scene.draw(current, current.angle, current.pitch);
       marker.current?.setAttribute('transform', mapTransform(current));
@@ -95,8 +109,7 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
     };
     const observer = new ResizeObserver(resize);
     const release = () => {
-      heldKeys.current.clear();
-      heldButtons.current.clear();
+      controls.current.clear();
       drag.current = null;
       delete element.dataset.dragging;
     };
@@ -118,11 +131,9 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
       const direction = keys[event.code];
       if (!direction) return;
       event.preventDefault();
-      if (!heldKeys.current.has(event.code)) advance(new Set([direction]), 0.065);
-      heldKeys.current.set(event.code, direction);
-      request();
+      startControl(event.code, direction, 0.065);
     };
-    const onKeyUp = (event: KeyboardEvent) => heldKeys.current.delete(event.code);
+    const onKeyUp = (event: KeyboardEvent) => endControl(event.code);
     const onVisibilityChange = () => { if (document.hidden) release(); };
     dialog?.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -158,7 +169,7 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
       window.removeEventListener('blur', release);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [plan, layout, advance]);
+  }, [plan, layout, advance, startControl, endControl]);
 
   const { minX, minY, maxX, maxY } = layout.bounds;
   const mapWidth = maxX - minX;
@@ -218,12 +229,8 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
               <div className="walkthrough-directions" role="group" aria-label="Движение">
                 {buttons.map(({ direction, label, Icon }) => (
                   <Button key={direction} variant="ghost" isIconOnly aria-label={label}
-                    onPressStart={() => {
-                      heldButtons.current.add(direction);
-                      advance(new Set([direction]), 0.085);
-                      requestFrame.current();
-                    }}
-                    onPressEnd={() => heldButtons.current.delete(direction)}>
+                    onPressStart={() => startControl(direction, direction, 0.085)}
+                    onPressEnd={() => endControl(direction)}>
                     <Icon size={19} aria-hidden="true" />
                   </Button>
                 ))}

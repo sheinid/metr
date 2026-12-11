@@ -21,9 +21,9 @@ const wood = '#8d6a53';
 const linen = '#f9f4e9';
 const porcelain = '#f5f7f4';
 
-type ShapeKind = 'box' | 'cylinder' | 'sphere';
+type BatchKind = 'box' | 'cylinder' | 'sphere' | 'finish';
 type AddSolid = (x: number, bottom: number, z: number, width: number, height: number, depth: number,
-                 color: ColorRepresentation, shape?: ShapeKind) => void;
+                 color: ColorRepresentation, kind?: BatchKind) => void;
 
 function furnish(item: Furniture, add: AddSolid) {
   const { width: w, depth: d, color } = item;
@@ -74,7 +74,7 @@ function furnish(item: Furniture, add: AddSolid) {
         const panel = w / panels;
         const x = -w / 2 + panel * (i + 0.5);
         add(x, 6, d * 0.49, panel * 0.98, height - 8, d * 0.02, color);
-        add(x + panel * 0.3, height * 0.48, d * 0.49, panel * 0.04, 13, d * 0.02, wood);
+        add(x + panel * 0.3, height * 0.48, d * 0.49, panel * 0.04, 13, d * 0.02, wood, 'finish');
       }
       break;
     }
@@ -103,8 +103,8 @@ function furnish(item: Furniture, add: AddSolid) {
       slab(0, 176, w, d * 0.97);
       add(0, 3, d * 0.485, w * 0.99, 111, d * 0.03, color);
       add(0, 115, d * 0.485, w * 0.99, 59, d * 0.03, color);
-      add(w * 0.32, 96, d * 0.48, w * 0.05, 14, d * 0.04, '#717777');
-      add(w * 0.32, 121, d * 0.48, w * 0.05, 14, d * 0.04, '#717777');
+      add(w * 0.32, 96, d * 0.48, w * 0.05, 14, d * 0.04, '#717777', 'finish');
+      add(w * 0.32, 121, d * 0.48, w * 0.05, 14, d * 0.04, '#717777', 'finish');
       break;
     case 'bath':
       slab(2, 43);
@@ -181,7 +181,8 @@ export function createWalkthroughScene(plan: Plan, layout: WalkthroughGeometry) 
   const context = canvas.getContext('webgl2', { antialias: true, alpha: false });
   if (!context) return null;
   const renderer = new WebGLRenderer({ canvas, context });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+  const pixelRatioLimit = window.matchMedia('(pointer: coarse)').matches ? 1.25 : 1.6;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioLimit));
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.23;
   renderer.shadowMap.enabled = true;
@@ -218,8 +219,12 @@ export function createWalkthroughScene(plan: Plan, layout: WalkthroughGeometry) 
   };
   const resources: { dispose: () => void }[] = [sun.shadow, ...Object.values(geometries)];
   const solids = new MeshStandardMaterial({ roughness: 0.82 });
+  // Отделка совпадает с плоскостями стен и фасадов. Смещаем только её глубину при отрисовке.
+  const finishMaterial = new MeshStandardMaterial({
+    roughness: 0.82, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+  });
   const glass = new MeshStandardMaterial({ color: '#b8d5e0', transparent: true, opacity: 0.27, roughness: 0.2, depthWrite: false });
-  const instances: Record<ShapeKind, { matrix: Matrix4; color: Color }[]> = { box: [], cylinder: [], sphere: [] };
+  const instances: Record<BatchKind, { matrix: Matrix4; color: Color }[]> = { box: [], cylinder: [], sphere: [], finish: [] };
   const assembly = new Object3D();
   const part = new Object3D();
   const place = (p: Point, angle: number) => {
@@ -227,13 +232,13 @@ export function createWalkthroughScene(plan: Plan, layout: WalkthroughGeometry) 
     assembly.rotation.y = -angle;
     assembly.updateMatrix();
   };
-  const add: AddSolid = (x, bottom, z, w, h, d, color, shape = 'box') => {
+  const add: AddSolid = (x, bottom, z, w, h, d, color, kind = 'box') => {
     part.position.set(x * SCALE, (bottom + h / 2) * SCALE, z * SCALE);
     part.scale.set(w * SCALE, h * SCALE, d * SCALE);
     part.updateMatrix();
-    instances[shape].push({ matrix: assembly.matrix.clone().multiply(part.matrix), color: new Color(color) });
+    instances[kind].push({ matrix: assembly.matrix.clone().multiply(part.matrix), color: new Color(color) });
   };
-  resources.push(solids, glass);
+  resources.push(solids, finishMaterial, glass);
 
   for (const span of layout.wallSpans) {
     place(span, span.angle);
@@ -244,8 +249,8 @@ export function createWalkthroughScene(plan: Plan, layout: WalkthroughGeometry) 
     } else if (span.kind === 'door') {
       add(0, DOOR_HEIGHT, 0, w, WALL_HEIGHT - DOOR_HEIGHT, d, plaster);
       const frame = Math.min(w / 4, 4);
-      add(0, DOOR_HEIGHT, 0, w + frame * 2, frame, d + 2.5, wood);
-      for (const side of [-1, 1]) add(side * (w + frame) / 2, 0, 0, frame, DOOR_HEIGHT, d + 2.5, wood);
+      add(0, DOOR_HEIGHT, 0, w + frame * 2, frame, d + 2.5, wood, 'finish');
+      for (const side of [-1, 1]) add(side * (w + frame) / 2, 0, 0, frame, DOOR_HEIGHT, d + 2.5, wood, 'finish');
     } else {
       const h = WINDOW_TOP - WINDOW_SILL;
       const frame = Math.min(w / 4, 4);
@@ -266,10 +271,12 @@ export function createWalkthroughScene(plan: Plan, layout: WalkthroughGeometry) 
     place(item, item.rotation * Math.PI / 180);
     furnish(item, add);
   }
-  for (const kind of Object.keys(geometries) as ShapeKind[]) {
+  for (const kind of Object.keys(instances) as BatchKind[]) {
     const batch = instances[kind];
     if (!batch.length) continue;
-    const mesh = new InstancedMesh(geometries[kind], solids, batch.length);
+    const geometry = kind === 'finish' ? geometries.box : geometries[kind];
+    const material = kind === 'finish' ? finishMaterial : solids;
+    const mesh = new InstancedMesh(geometry, material, batch.length);
     batch.forEach(({ matrix, color }, i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, color); });
     mesh.castShadow = mesh.receiveShadow = true;
     scene.add(mesh);
