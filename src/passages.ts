@@ -1,4 +1,4 @@
-import { clamp, distance, intersection, pointInPolygon, projectPoint } from './geometry.ts';
+import { clamp, distance, intersection, openingRange, pointInPolygon, projectPoint } from './geometry.ts';
 import type { Point, Segment } from './geometry.ts';
 import type { Furniture, Opening, Plan, Wall } from './model.ts';
 import { itemPolygon } from './planner/validation.ts';
@@ -52,7 +52,7 @@ function wallParts(plan: Plan, wall: Wall, doors: Opening[]) {
 
   // Квадратный торец выходит за узел на половину толщины стены. Границы проёма задаёт ширина двери.
   const openings = doors.filter(o => isWallPosition(o.t) && positive(o.width))
-    .map(o => ({ from: o.t * length - o.width / 2, to: o.t * length + o.width / 2 }))
+    .map(o => openingRange(length, o))
     .sort((a, b) => a.from - b.from);
   let from = -half;
   for (const opening of openings) {

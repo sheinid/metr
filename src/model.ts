@@ -237,7 +237,7 @@ export function demoProject(): Project {
   ], furniture: [
     item('sofa', 200, 145), item('table', 200, 275), item('wardrobe', 490, 180, { width: 180, depth: 35, rotation: 90, name: 'Тумба под ТВ' }),
     item('plant', 65, 65), item('chair', 390, 300, { rotation: -25 }),
-    item('bed', 720, 220), item('wardrobe', 720, 35, { width: 220 }),
+    item('bed', 720, 208), item('wardrobe', 720, 35, { width: 220 }),
     item('table', 610, 145, { width: 40, depth: 40, name: 'Тумбочка' }),
     item('kitchen', 240, 660, { width: 350 }), item('fridge', 65, 535), item('dining', 320, 565),
     item('bath', 850, 560, { width: 65, depth: 155 }), item('toilet', 760, 630, { rotation: 0 }),

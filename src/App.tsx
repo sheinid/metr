@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import { Button, Description, Dropdown, Input, Kbd, Label, Modal as HeroModal, SearchField, Separator, Slider, Switch, Tabs, TextField, ToggleButton, ToggleButtonGroup, Toolbar, Tooltip, Toast, toast as notify } from '@heroui/react';
 import { DimensionField as NumberField, IconButton } from './components/EditorControls';
 import { PlanCanvas } from './components/PlanCanvas';
+import { WalkthroughDialog } from './components/WalkthroughDialog';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { CanvasHandle } from './components/PlanCanvas';
 import { FurnitureGlyph } from './components/FurnitureGlyph';
@@ -36,6 +37,7 @@ export default function App() {
   const plan = activePlan(project), rooms = findRooms(plan), area = rooms.reduce((sum, r) => sum + r.area, 0);
   const [plannerStatus,setPlannerStatus] = useState({enabled:false,agentAvailable:false}), [plannerOpen,setPlannerOpen] = useState(false);
   useEffect(() => { if(import.meta.env.MODE==='pages')return; const controller = new AbortController(); void fetch('/api/planner/status',{signal:controller.signal}).then(r=>r.ok?r.json():null).then(value=>{if(!controller.signal.aborted)setPlannerStatus({enabled:value?.enabled===true,agentAvailable:value?.agentAvailable===true});}).catch(()=>{});return ()=>controller.abort(); },[]);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
   const [selection, setSelection] = useState<Selection>(null), [tool, setTool] = useState<Tool>('select');
   const [grid, setGrid] = useState(true), [dimensions, setDimensions] = useState(true), [snap, setSnap] = useState(true);
   const [query, setQuery] = useState(''), [category, setCategory] = useState('Все'), [sideTab, setSideTab] = useState<'furniture' | 'rooms'>('furniture');
@@ -131,7 +133,7 @@ export default function App() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (catalogPointer.current?.active) { e.preventDefault(); return; }
-      if (plannerOpen) return;
+      if (plannerOpen || walkthroughOpen) return;
       if (modal) { if (e.key === 'Escape') setModal(null); return; }
       const editable = (e.target as HTMLElement).closest('input,textarea,select,[contenteditable],[role=menu],[role=listbox]');
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
@@ -319,7 +321,9 @@ export default function App() {
 
         <Tabs className="editor" variant="secondary" selectedKey={plan.id} onSelectionChange={key => selectVariant(String(key))}>
           <Tabs.ListContainer ref={variantList} className="variant-list"><Tabs.List aria-label="Варианты планировки">{project.variants.map(variant => <Tabs.Tab key={variant.id} id={variant.id}><span className="variant-name" title={variant.name}>{variant.name}</span><Tabs.Indicator /></Tabs.Tab>)}</Tabs.List></Tabs.ListContainer>
-          <div className="variant-actions">{PlannerDialog && plannerStatus.enabled && <Button className="planner-entry" size="sm" variant="secondary" aria-label="Улучшить план" onPress={()=>setPlannerOpen(true)}><SlidersHorizontal size={16}/><span>Улучшить план</span></Button>}<IconButton label="Создать копию варианта" onPress={() => openModal('variant')}><Plus size={16} /></IconButton>
+          <div className="variant-actions">
+            <WalkthroughDialog plan={plan} isOpen={walkthroughOpen} onOpenChange={setWalkthroughOpen} />
+            {PlannerDialog && plannerStatus.enabled && <Button className="planner-entry" size="sm" variant="secondary" aria-label="Улучшить план" onPress={()=>setPlannerOpen(true)}><SlidersHorizontal size={16}/><span>Улучшить план</span></Button>}<IconButton label="Создать копию варианта" onPress={() => openModal('variant')}><Plus size={16} /></IconButton>
             {project.variants.length > 1 && <div className="compare-control"><Dropdown><Button size="sm" variant={compareId ? 'secondary' : 'ghost'} aria-label="Наложить вариант"><Layers2 size={15} /><span>{ghost ? ghost.name : 'Сравнить'}</span><ChevronDown size={12} /></Button><Dropdown.Popover><Dropdown.Menu aria-label="Наложение вариантов" selectionMode="single" selectedKeys={[compareId || 'none']} onAction={key => setCompareId(key === 'none' ? '' : String(key))}><Dropdown.Item id="none" textValue="Без наложения"><Label>Без наложения</Label><Dropdown.ItemIndicator /></Dropdown.Item>{project.variants.filter(v => v.id !== plan.id).map(v => <Dropdown.Item key={v.id} id={v.id} textValue={v.name}><Label>{v.name}</Label><Dropdown.ItemIndicator /></Dropdown.Item>)}</Dropdown.Menu></Dropdown.Popover></Dropdown>{compareId && <IconButton label="Убрать сравнение" onPress={() => setCompareId('')}><X size={14} /></IconButton>}</div>}
           </div>
           {project.variants.map(variant => <Tabs.Panel key={variant.id} id={variant.id} className="editor-panel">{variant.id === plan.id && <PlanCanvas ref={canvas} plan={plan} ghost={ghost} tool={tool} selection={selection} grid={grid} dimensions={dimensions} snap={snap} onSelect={setSelection} onChange={changePlan} onBegin={beginGesture} onEnd={endGesture} onNotice={notice} onCalibrate={(a,b) => { setModalValue('100'); setModal({ type: 'calibrate', a,b }); }} />}</Tabs.Panel>)}

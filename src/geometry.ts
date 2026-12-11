@@ -5,6 +5,10 @@ export const clamp = (n: number, min: number, max: number) => Math.max(min, Math
 export const round = (n: number, step = 1) => Number((Math.round(n / step) * step).toFixed(6));
 export const uid = () => crypto.randomUUID();
 export const samePoint = (a: Point, b: Point, tolerance = 0.1) => distance(a, b) < tolerance;
+export function openingRange(length: number, { t, width }: { t: number; width: number }) {
+  const center = t * length;
+  return { from: center - width / 2, to: center + width / 2 };
+}
 export function projectPoint(p: Point, a: Point, b: Point) {
   const length2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
   const t = length2 ? clamp(((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / length2, 0, 1) : 0;

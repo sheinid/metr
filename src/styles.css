@@ -397,3 +397,86 @@ input { min-width: 0; }
 .comparison-grip { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--accent); box-shadow: var(--shadow-sm); touch-action: none; }
 .comparison-slider .slider__thumb[data-focus-visible="true"] { outline: none; box-shadow: none; }
 .comparison-slider .slider__thumb[data-focus-visible="true"] .comparison-grip { outline: 2px solid var(--focus); outline-offset: 3px; }
+
+.walkthrough-entry { flex-shrink: 0; gap: 6px; min-width: 54px; }
+.walkthrough-container.modal__container { width: 100%; padding: 20px; }
+.walkthrough-dialog.modal__dialog {
+  width: 100%;
+  max-width: 1200px;
+  height: min(800px, 100%);
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.walkthrough-header.modal__header {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 64px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--separator);
+  background: var(--surface);
+}
+.walkthrough-heading { display: grid; min-width: 0; gap: 2px; }
+.walkthrough-heading .modal__heading { font-size: 17px; line-height: 1.25; }
+.walkthrough-heading > span { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.walkthrough-close { flex-shrink: 0; height: 40px; }
+.walkthrough-viewport { position: relative; flex: 1 1 0; min-height: 0; isolation: isolate; background: #e7e5df; }
+.walkthrough-stage { position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; }
+.walkthrough-stage[data-dragging] { cursor: grabbing; }
+.walkthrough-stage canvas { display: block; width: 100%; height: 100%; }
+.walkthrough-stage:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.walkthrough-message {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: min(360px, calc(100% - 32px));
+  transform: translate(-50%, -50%);
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+}
+.walkthrough-map {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 144px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+.walkthrough-map svg { display: block; width: 100%; height: 112px; }
+.walkthrough-room { display: block; overflow: hidden; padding: 0 8px 8px; color: var(--muted); font-size: 12px; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.walkthrough-controls { position: absolute; inset: auto 16px 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; pointer-events: none; }
+.walkthrough-directions { display: flex; flex-shrink: 0; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); pointer-events: auto; }
+.walkthrough-directions .button { width: 44px; height: 44px; touch-action: none; }
+.walkthrough-reset.button { min-height: 44px; background: var(--surface); box-shadow: var(--shadow-sm); pointer-events: auto; }
+.walkthrough-reset.button:hover { background: var(--default); }
+.walkthrough-guide { display: flex; flex: 0 0 auto; justify-content: space-between; align-items: center; gap: 8px 16px; min-height: 48px; padding: 8px 16px; border-top: 1px solid var(--separator); background: var(--surface); color: var(--muted); font-size: 12px; }
+.walkthrough-keys { display: flex; align-items: center; gap: 6px; }
+.walkthrough-touch { display: none; }
+@media (max-width: 620px) {
+  .variant-actions:has(.walkthrough-entry) .compare-control .button > span { display: none; }
+  .walkthrough-container.modal__container { padding: 0; }
+  .walkthrough-dialog.modal__dialog { height: 100%; border-radius: 0; }
+  .walkthrough-header.modal__header { padding-inline: 12px; }
+  .walkthrough-map { top: 8px; right: 8px; width: 104px; }
+  .walkthrough-map svg { height: 80px; }
+  .walkthrough-controls { inset: auto 8px 8px; }
+  .walkthrough-close { min-height: 44px; }
+  .walkthrough-directions { gap: 0; padding: 2px; }
+  .walkthrough-reset.button { min-width: 0; gap: 4px; padding-inline: 8px; white-space: nowrap; }
+  .walkthrough-guide { padding-inline: 12px; }
+  .walkthrough-guide > :last-child { white-space: nowrap; }
+}
+@media (pointer: coarse) {
+  .walkthrough-keys { display: none; }
+  .walkthrough-touch { display: inline; }
+}
