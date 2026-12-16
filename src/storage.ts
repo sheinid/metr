@@ -4,6 +4,7 @@ import { isImprovement } from './planner/contracts.ts';
 import { isPassage } from './passages.ts';
 
 export const STORAGE_KEY = 'metr.project.v1';
+export const MAX_PRODUCT_URL_LENGTH = 3000;
 const finite = (v: unknown, min = -100000, max = 100000): v is number => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 const text = (v: unknown, max = 200): v is string => typeof v === 'string' && v.length <= max;
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -33,7 +34,7 @@ function validPlan(value: unknown): value is Plan {
   }
   const furnitureIds = new Set<string>();
   for (const f of value.furniture) {
-    if (!object(f) || !text(f.id) || furnitureIds.has(f.id) || !kinds.has(f.kind as FurnitureKind) || !text(f.name) || !finite(f.x) || !finite(f.y) || !finite(f.width, 1, 10000) || !finite(f.depth, 1, 10000) || !finite(f.rotation, -36000, 36000) || !color(f.color) || !text(f.url, 3000)) return false;
+    if (!object(f) || !text(f.id) || furnitureIds.has(f.id) || !kinds.has(f.kind as FurnitureKind) || !text(f.name) || !finite(f.x) || !finite(f.y) || !finite(f.width, 1, 10000) || !finite(f.depth, 1, 10000) || !finite(f.rotation, -36000, 36000) || !color(f.color) || !text(f.url, MAX_PRODUCT_URL_LENGTH)) return false;
     furnitureIds.add(f.id);
   }
   const labelIds = new Set<string>();

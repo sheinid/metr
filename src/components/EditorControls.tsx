@@ -20,7 +20,7 @@ export function DimensionField({ label, value, onChange, min = 0, max = 10000, s
   const [editing, setEditing] = useState(false);
   useEffect(() => { if (!editing) setDraft(round(value, .1)); }, [value, editing]);
   const commit = () => {
-    if (Number.isFinite(draft)) onChange(clamp(draft, min, max));
+    if (Number.isFinite(draft) && draft !== round(value, .1)) onChange(clamp(draft, min, max));
     setEditing(false);
   };
   return (

@@ -34,7 +34,11 @@ export const CATALOG: { kind: FurnitureKind; name: string; width: number; depth:
 ];
 export function emptyPlan(name = 'Вариант 1'): Plan { return { id: uid(), name, nodes: {}, walls: [], openings: [], furniture: [], labels: [] }; }
 export function activePlan(project: Project) { return project.variants.find(v => v.id === project.activeId) ?? project.variants[0]; }
-export function updatePlan(project: Project, fn: (plan: Plan) => Plan): Project { return { ...project, variants: project.variants.map(v => v.id === project.activeId ? fn(v) : v) }; }
+export function updatePlan(project: Project, fn: (plan: Plan) => Plan): Project {
+  const current = activePlan(project);
+  const next = fn(current);
+  return current === next ? project : { ...project, variants: project.variants.map(v => v === current ? next : v) };
+}
 export function duplicateVariant(project: Project, name: string): Project {
   const plan = structuredClone(activePlan(project)); plan.id = uid(); plan.name = name;
   return { ...project, activeId: plan.id, variants: [...project.variants, plan] };

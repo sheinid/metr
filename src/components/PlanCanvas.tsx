@@ -299,7 +299,12 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
     }
   };
   const pointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (drag.current && drag.current.type !== 'pan') { onChange(mergeCoincidentNodes, false); onEnd(); }
+    if (drag.current && drag.current.type !== 'pan') {
+      if ((drag.current.type === 'wall' || drag.current.type === 'node') && drag.current.base !== planRef.current) {
+        onChange(mergeCoincidentNodes, false);
+      }
+      onEnd();
+    }
     drag.current = null; setDragging(false); if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
   const selectedFurniture = selection?.kind === 'furniture' ? plan.furniture.find(f => f.id === selection.id) : undefined;

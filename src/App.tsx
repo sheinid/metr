@@ -12,7 +12,7 @@ import { activePlan, CATALOG, demoProject, duplicateVariant, emptyPlan, findRoom
 import type { FurnitureKind, Plan, Project, Selection, Tool, Furniture, Opening } from './model';
 import { distance, meters, round, squareMeters, uid, clamp } from './geometry';
 import type { Point } from './geometry';
-import { downloadFile, parseProject, safeUrl, STORAGE_KEY } from './storage';
+import { downloadFile, parseProject, safeUrl, STORAGE_KEY, MAX_PRODUCT_URL_LENGTH } from './storage';
 import { useHistory } from './useHistory';
 
 const PlannerDialog = import.meta.env.MODE === 'pages' ? null : lazy(() => import('./components/PlannerDialog'));
@@ -27,8 +27,14 @@ const TOOLS: { id: Tool; name: string; key: string; Icon: LucideIcon }[] = [
   { id: 'pan', name: 'Рука', key: 'H', Icon: Hand },
 ];
 function loadInitial() {
-  try { const saved = localStorage.getItem(STORAGE_KEY); if (saved) return { project: parseProject(saved), warning: '' }; } catch { return { project: demoProject(), warning: 'Сохранённый план не удалось прочитать. Открыт демонстрационный проект' }; }
-  return { project: demoProject(), warning: '' };
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem(STORAGE_KEY);
+    if (saved !== null) return { project: parseProject(saved), warning: '', hasProject: true, recovery: null };
+  } catch {
+    return { project: demoProject(), recovery: saved, hasProject: true, warning: 'Сохранённый план не удалось прочитать. Открыт демонстрационный проект' };
+  }
+  return { project: demoProject(), warning: '', hasProject: false, recovery: null };
 }
 type Modal = { type: 'new' | 'variant' | 'rename' | 'help' | 'deleteVariant' } | { type: 'calibrate'; a: Point; b: Point } | null;
 export default function App() {
@@ -42,7 +48,9 @@ export default function App() {
   const [grid, setGrid] = useState(true), [dimensions, setDimensions] = useState(true), [snap, setSnap] = useState(true);
   const [query, setQuery] = useState(''), [category, setCategory] = useState('Все'), [sideTab, setSideTab] = useState<'furniture' | 'rooms'>('furniture');
   const [compareId, setCompareId] = useState(''), [modal, setModal] = useState<Modal>(null), [modalValue, setModalValue] = useState('');
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
+  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error' | 'unreadable'>(initial.warning ? 'unreadable' : 'saved');
+  const lastSaved = useRef(initial.hasProject ? initial.project : null);
+  const unreadable = useRef(initial.recovery);
   const [creatingDemo, setCreatingDemo] = useState(false), [mobilePanel, setMobilePanel] = useState<'catalog' | 'inspector' | null>(null);
   const catalogPointer = useRef<{ kind: FurnitureKind; start: Point; pointerId: number; element: HTMLButtonElement; active: boolean } | null>(null);
   const suppressCatalogClick = useRef(false);
@@ -104,10 +112,34 @@ export default function App() {
   const notice = useCallback((message: string) => { notify(message, { timeout: 5000 }); }, []);
   const setActiveTool = (next: Tool) => { setTool(next); if (next !== 'select' && next !== 'passage') setSelection(null); };
   useEffect(() => {
+    if (lastSaved.current === project) {
+      setSaveStatus(initial.warning && project === initial.project && unreadable.current !== null ? 'unreadable' : 'saved');
+      return;
+    }
     setSaveStatus('saving');
-    const timer = setTimeout(() => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(project)); setSaveStatus('saved'); } catch { setSaveStatus('error'); } }, 450);
-    return () => clearTimeout(timer);
-  }, [project]);
+    const save = () => {
+      clearTimeout(timer);
+      if (lastSaved.current === projectRef.current) return;
+      try {
+        if (unreadable.current !== null) {
+          localStorage.setItem(STORAGE_KEY + '.recovery', unreadable.current);
+          unreadable.current = null;
+        }
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(projectRef.current));
+        lastSaved.current = projectRef.current;
+        setSaveStatus('saved');
+      } catch { setSaveStatus('error'); }
+    };
+    const onVisibilityChange = () => { if (document.hidden) save(); };
+    const timer = setTimeout(save, 450);
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pagehide', save);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [project, projectRef, initial]);
   useEffect(() => {
     const list = variantList.current; if (!list) return;
     const reveal = () => list.querySelector<HTMLElement>('[role="tab"][data-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -174,7 +206,7 @@ export default function App() {
   };
   const importProject = async (file?: File) => {
     if (!file) return;
-    try { if (file.size > 20000000) throw new Error('Размер файла проекта должен быть меньше 20 МБ'); const imported = parseProject(await file.text()); update(imported); setSelection(null); setTool('select'); setCompareId(''); notice('Проект открыт'); }
+    try { if (file.size > 20000000) throw new Error('Размер файла проекта должен быть меньше 20 МБ'); const imported = parseProject(await file.text()); update(imported); setMobilePanel(null); setSelection(null); setTool('select'); setCompareId(''); notice('Проект открыт'); }
     catch (error) { notice(error instanceof Error ? error.message : 'Не удалось открыть проект'); }
   };
   const importBackground = async (file?: File) => {
@@ -185,14 +217,14 @@ export default function App() {
       const src = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result as string); reader.onerror = reject; reader.readAsDataURL(file); });
       const image = new Image(); image.src = src; await image.decode();
       changePlan(p => ({ ...p, background: { src, x: 0, y: 0, width: 900, height: 900 * image.naturalHeight / image.naturalWidth, opacity: .4 } }));
-      setSelection(null); setTool('calibrate'); notice('Отметьте на подложке два конца отрезка с известной длиной'); setTimeout(() => canvas.current?.fit(), 0);
+      setMobilePanel(null); setSelection(null); setTool('calibrate'); notice('Отметьте на подложке два конца отрезка с известной длиной'); setTimeout(() => canvas.current?.fit(), 0);
     } catch (error) { notice(error instanceof Error ? error.message : 'Не удалось загрузить изображение'); }
   };
   const submitModal = () => {
     if (!modal) return;
     if (modal.type === 'new') {
       const p = creatingDemo ? demoProject() : (() => { const p = emptyPlan('Основной'); return { version: 1 as const, name: modalValue.trim() || 'Моя квартира', activeId: p.id, variants: [p] }; })();
-      p.name = modalValue.trim() || 'Моя квартира'; update(p); setCompareId(''); setSelection(null); setTool(creatingDemo ? 'select' : 'wall');
+      p.name = modalValue.trim() || 'Моя квартира'; update(p); setMobilePanel(null); setCompareId(''); setSelection(null); setTool(creatingDemo ? 'select' : 'wall');
     }
     if (modal.type === 'variant') {
       if (project.variants.length >= 30) { notice('В одном проекте может быть до 30 вариантов'); return; }
@@ -251,8 +283,8 @@ export default function App() {
         <div className="project-heading">
           <Input className="project-name" aria-label="Название проекта" value={project.name} maxLength={100} onChange={e => update(p => ({ ...p, name: e.target.value }))} />
           <span className={`save-status ${saveStatus}`}>
-            {saveStatus === 'saved' ? <CheckCheck size={12} /> : saveStatus === 'error' ? <AlertCircle size={12} /> : <span className="saving-dot" />}
-            <span className="save-message">{saveStatus === 'saved' ? 'Сохранено в браузере' : saveStatus === 'error' ? 'Память заполнена — сохраните файл' : 'Сохраняем…'}</span>
+            {saveStatus === 'saved' ? <CheckCheck size={12} /> : saveStatus === 'error' || saveStatus === 'unreadable' ? <AlertCircle size={12} /> : <span className="saving-dot" />}
+            <span className="save-message">{saveStatus === 'saved' ? 'Сохранено в браузере' : saveStatus === 'unreadable' ? 'Не удалось прочитать план' : saveStatus === 'error' ? 'Не сохранено — скачайте файл' : 'Сохраняем…'}</span>
           </span>
         </div>
         <div className="header-actions">
@@ -311,7 +343,7 @@ export default function App() {
             </Tabs.Panel>
             <Tabs.Panel id="rooms" className="rooms-panel">
               <p className="panel-description">Площади по осевым линиям стен</p>
-              {rooms.map((room, index) => <Button key={room.id} variant="ghost" className={`room-list-item ${selection?.id === room.id ? 'selected' : ''}`} onPress={() => { setSelection({ kind: 'room', id: room.id }); setTool('select'); }}><span className="room-color" style={{ background: room.label?.color ?? '#eeeade' }} /><span>{room.label?.name ?? `Комната ${index + 1}`}</span><small>{squareMeters(room.area)} м²</small></Button>)}
+              {rooms.map((room, index) => <Button key={room.id} variant="ghost" className={`room-list-item ${selection?.id === room.id ? 'selected' : ''}`} onPress={() => { setSelection({ kind: 'room', id: room.id }); setTool('select'); setMobilePanel('inspector'); }}><span className="room-color" style={{ background: room.label?.color ?? '#eeeade' }} /><span>{room.label?.name ?? `Комната ${index + 1}`}</span><small>{squareMeters(room.area)} м²</small></Button>)}
               {!rooms.length && <p className="panel-description">Замкните контур стен, чтобы создать комнату.</p>}
             </Tabs.Panel>
           </Tabs>
@@ -337,7 +369,7 @@ export default function App() {
               <section className="property-section"><h3>Размеры</h3><div className="field-row"><NumberField label="Ширина" value={selectedFurniture.width} min={10} onChange={width => changeFurniture({ width })} /><NumberField label="Глубина" value={selectedFurniture.depth} min={10} onChange={depth => changeFurniture({ depth })} /></div><div className="field-row"><NumberField label="Поворот" value={selectedFurniture.rotation} min={-360} max={360} suffix="°" step={15} onChange={rotation => changeFurniture({ rotation })} /><Button className="rotate-button" variant="secondary" size="sm" onPress={() => changeFurniture({ rotation: (selectedFurniture.rotation + 90) % 360 })}><RotateCw size={14} />На 90°</Button></div></section>
               <section className="property-section"><h3>Положение</h3><div className="field-row"><NumberField label="X" value={selectedFurniture.x} min={-100000} onChange={x => changeFurniture({ x })} /><NumberField label="Y" value={selectedFurniture.y} min={-100000} onChange={y => changeFurniture({ y })} /></div></section>
               <section className="property-section"><h3>Цвет</h3><div className="swatches">{PALETTE.map(color => <Button key={color} variant="ghost" size="sm" isIconOnly style={{ background: color }} aria-label={`Цвет ${color}`} aria-pressed={selectedFurniture.color === color} className={selectedFurniture.color === color ? 'selected' : ''} onPress={() => changeFurniture({ color })}>{selectedFurniture.color === color && <Check size={14} />}</Button>)}<label className="custom-color"><Plus size={14} /><input aria-label="Свой цвет предмета" type="color" value={selectedFurniture.color} onChange={e => changeFurniture({ color: e.target.value })} /></label></div></section>
-              <section className="property-section"><TextField variant="secondary" value={selectedFurniture.url} onChange={url => changeFurniture({ url })}><Label>Ссылка на товар</Label><Input aria-label="Ссылка на товар" placeholder="https://…" /></TextField>{safeUrl(selectedFurniture.url) && <a className="external-link" href={safeUrl(selectedFurniture.url)} target="_blank" rel="noreferrer">Открыть товар ↗</a>}</section>
+              <section className="property-section"><TextField variant="secondary" value={selectedFurniture.url} onChange={url => changeFurniture({ url })}><Label>Ссылка на товар</Label><Input aria-label="Ссылка на товар" maxLength={MAX_PRODUCT_URL_LENGTH} placeholder="https://…" /></TextField>{safeUrl(selectedFurniture.url) && <a className="external-link" href={safeUrl(selectedFurniture.url)} target="_blank" rel="noreferrer">Открыть товар ↗</a>}</section>
               <div className="selection-actions"><Button variant="secondary" size="sm" onPress={duplicateSelected}><Copy size={14} />Дублировать</Button><IconButton label="Удалить предмет" variant="danger-soft" onPress={deleteSelected}><Trash2 size={16} /></IconButton></div><p className="property-hint">Потяните за угол рамки, чтобы изменить размер. Круглая ручка поворачивает предмет.</p>
             </> : selectedWall ? <>
               <div className="selection-title"><span className="selection-kind">Конструкция</span><h2>Стена</h2><span className="object-dimensions">{meters(distance(plan.nodes[selectedWall.a], plan.nodes[selectedWall.b]))} м</span></div>
@@ -369,7 +401,7 @@ export default function App() {
       </main>
 
       <footer className="status-bar"><span>Размеры в сантиметрах</span><span className="footer-instruction">Alt — без привязки · Shift — прямой угол</span><Button variant="ghost" size="sm" onPress={() => setModal({ type: 'help' })}><Keyboard size={13} />Клавиши</Button></footer>
-      <div className="mobile-controls"><Button variant="ghost" size="sm" onPress={() => openModal('new')}><FilePlus2 size={16} />Новый</Button><Button variant="ghost" size="sm" onPress={() => setMobilePanel('catalog')}><Sofa size={16} />Мебель</Button><Button className="mobile-inspector-control" variant="ghost" size="sm" onPress={() => setMobilePanel('inspector')}><Settings2 size={16} />Свойства</Button><Button variant="ghost" size="sm" onPress={() => canvas.current?.fit()}><Maximize2 size={16} />Весь план</Button></div>
+      <div className="mobile-controls"><Button variant="ghost" size="sm" onPress={() => openModal('new')}><FilePlus2 size={16} />Новый</Button><Button variant="ghost" size="sm" onPress={() => setMobilePanel('catalog')}><Sofa size={16} />Мебель</Button><Button className="mobile-inspector-control" variant="ghost" size="sm" onPress={() => setMobilePanel('inspector')}><Settings2 size={16} />Свойства</Button><Button variant="ghost" size="sm" onPress={() => { setMobilePanel(null); canvas.current?.fit(); }}><Maximize2 size={16} />Весь план</Button></div>
       <input ref={projectInput} type="file" accept=".json,.metr.json" hidden onChange={e => { void importProject(e.target.files?.[0]); e.target.value = ''; }} />
       <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { void importBackground(e.target.files?.[0]); e.target.value = ''; }} />
       <Suspense fallback={null}>{PlannerDialog && plannerStatus.enabled && plannerOpen && <PlannerDialog plan={plan} comparisonSource={project.variants.find(p=>p.id===plan.improvement?.sourceId)} agentAvailable={plannerStatus.agentAvailable} capacity={30-project.variants.length} onClose={()=>setPlannerOpen(false)} onApply={(plans,activeId)=>{

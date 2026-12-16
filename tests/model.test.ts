@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addOpening, addWall, demoProject, duplicateVariant, emptyPlan, findRooms, removeSelection, resizeWall, activePlan, moveNodes, mergeCoincidentNodes } from '../src/model.ts';
+import { addOpening, addWall, demoProject, duplicateVariant, emptyPlan, findRooms, removeSelection, resizeWall, activePlan, moveNodes, mergeCoincidentNodes, updatePlan } from '../src/model.ts';
 import { distance, intersection, polygonArea, pointInPolygon, polygonInteriorPoint, round } from '../src/geometry.ts';
 import { parseProject, safeUrl } from '../src/storage.ts';
 
@@ -105,4 +105,10 @@ test('shortening a wall cannot silently shrink or remove its door', () => {
   let p = addWall(emptyPlan(),{x:0,y:0},{x:500,y:0});
   p = addOpening(p,'door',{x:250,y:0}).plan;
   assert.equal(resizeWall(p,p.walls[0].id,30),p);
+});
+
+test('a rejected edit keeps the project reference and creates no undo step', () => {
+  const project = demoProject();
+  assert.equal(updatePlan(project, plan => resizeWall(plan, 'w0', 15)), project);
+  assert.notEqual(updatePlan(project, plan => ({ ...plan, name: 'Другая расстановка' })), project);
 });

@@ -39,7 +39,7 @@ input { min-width: 0; }
 .project-name:focus-visible, .object-name:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
 .save-status { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .save-message { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.save-status.error { color: var(--danger); }
+.save-status.error, .save-status.unreadable { color: var(--danger); }
 .saving-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); }
 .header-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .editor-toolbar { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; height: var(--toolbar-height); flex-shrink: 0; padding: 8px 16px; border-bottom: 1px solid var(--separator); background: var(--surface); }
