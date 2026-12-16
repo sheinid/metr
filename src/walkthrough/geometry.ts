@@ -1,7 +1,7 @@
-import { clamp, distance, openingRange, pointInPolygon } from '../geometry.ts';
+import { clamp, distance, intersection, openingRange, pointInPolygon } from '../geometry.ts';
 import type { Point } from '../geometry.ts';
 import { findRooms } from '../model.ts';
-import type { Opening, Plan, Room } from '../model.ts';
+import type { Opening, Plan, Room, Selection } from '../model.ts';
 
 export const WALKER_RADIUS = 20;
 const FLOOR_MARGIN = 120;
@@ -13,6 +13,7 @@ interface Footprint extends Point {
 }
 
 interface WallSpan extends Footprint {
+  wallId: string;
   kind: 'wall' | Opening['kind'];
 }
 
@@ -32,6 +33,7 @@ interface Bounds {
 
 export interface WalkthroughStart extends Point {
   angle: number;
+  pitch?: number;
 }
 
 export interface WalkthroughGeometry {
@@ -42,7 +44,7 @@ export interface WalkthroughGeometry {
   start: WalkthroughStart | null;
 }
 
-function wallSpans(a: Point, b: Point, depth: number, openings: Opening[]): WallSpan[] {
+function wallSpans(wallId: string, a: Point, b: Point, depth: number, openings: Opening[]): WallSpan[] {
   const length = distance(a, b);
   const x = (b.x - a.x) / length;
   const y = (b.y - a.y) / length;
@@ -77,7 +79,7 @@ function wallSpans(a: Point, b: Point, depth: number, openings: Opening[]): Wall
 
   return spans.map(({ from, to, kind }) => {
     const middle = (from + to) / 2;
-    return { kind, x: a.x + x * middle, y: a.y + y * middle, width: to - from, depth, angle };
+    return { wallId, kind, x: a.x + x * middle, y: a.y + y * middle, width: to - from, depth, angle };
   });
 }
 
@@ -129,22 +131,43 @@ function startAlongObstacle(colliders: Collider[], isAvailable: (point: Point) =
   }
 }
 
+export function roomStart(layout: WalkthroughGeometry, room: Room): WalkthroughStart | undefined {
+  const { minX, minY, maxX, maxY } = boundsOf(room.vertices);
+  const at = (x: number, y: number) => ({ x: minX + (maxX - minX) * x, y: minY + (maxY - minY) * y });
+  const samples = [0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9];
+  const candidates = [at(.78, .83), at(.87, .23), at(.16, .83), at(.16, .16), room.center,
+    ...samples.flatMap(y => samples.map(x => at(x, y)))];
+  const isAvailable = (candidate: Point) => pointInPolygon(candidate, room.vertices) && canStand(layout, candidate);
+  const point = candidates.find(isAvailable) ?? startAlongObstacle(layout.colliders, isAvailable);
+  if (!point) return;
+  const angle = distance(point, room.center) > 40
+    ? Math.atan2(room.center.y - point.y, room.center.x - point.x)
+    : -Math.PI * .65;
+  return { ...point, angle };
+}
+
+export function courtyardStart(layout: WalkthroughGeometry): WalkthroughStart {
+  const inside = (p: Point) => layout.rooms.some(room => pointInPolygon(p, room.vertices));
+  for (const span of layout.wallSpans) {
+    if (span.kind !== 'door') continue;
+    for (const sign of [-1, 1]) {
+      const angle = span.angle + sign * Math.PI / 2;
+      const at = (d: number) => ({ x: span.x + d * Math.cos(angle), y: span.y + d * Math.sin(angle) });
+      const edge = span.depth / 2 + 5;
+      if (!inside(at(-edge)) || inside(at(edge))) continue;
+      const point = at(edge + 56);
+      if (canStand(layout, point) && !inside(point)) return { ...point, angle };
+    }
+  }
+  const { minX, maxX, maxY } = layout.bounds;
+  return { x: (minX + maxX) / 2, y: maxY - 55, angle: Math.PI / 2 };
+}
+
 function startPosition(layout: WalkthroughGeometry): WalkthroughStart | null {
   if (!layout.colliders.length) return null;
-
   for (const room of [...layout.rooms].sort((a, b) => b.area - a.area)) {
-    const { minX, minY, maxX, maxY } = boundsOf(room.vertices);
-    const at = (x: number, y: number) => ({ x: minX + (maxX - minX) * x, y: minY + (maxY - minY) * y });
-    const samples = [0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9];
-    const candidates = [at(0.78, 0.83), room.center, ...samples.flatMap(y => samples.map(x => at(x, y)))];
-    const isAvailable = (candidate: Point) => pointInPolygon(candidate, room.vertices) && canStand(layout, candidate);
-    const point = candidates.find(isAvailable) ?? startAlongObstacle(layout.colliders, isAvailable);
-    if (point) {
-      const angle = distance(point, room.center) > 40
-        ? Math.atan2(room.center.y - point.y, room.center.x - point.x)
-        : -Math.PI * 0.65;
-      return { ...point, angle };
-    }
+    const start = roomStart(layout, room);
+    if (start) return start;
   }
 
   const { minX, maxY, maxX, minY } = layout.bounds;
@@ -153,7 +176,44 @@ function startPosition(layout: WalkthroughGeometry): WalkthroughStart | null {
   return { x, y, angle: Math.atan2((minY + maxY) / 2 - y, (minX + maxX) / 2 - x) };
 }
 
-export function buildWalkthrough(plan: Plan): WalkthroughGeometry {
+function selectionStart(plan: Plan, layout: WalkthroughGeometry, selection: NonNullable<Selection>): WalkthroughStart | undefined {
+  if (selection.kind === 'room') {
+    const room = layout.rooms.find(r => r.id === selection.id);
+    return room && roomStart(layout, room);
+  }
+  const item = selection.kind === 'furniture' ? plan.furniture.find(f => f.id === selection.id) : undefined;
+  const wall = selection.kind === 'wall' ? plan.walls.find(w => w.id === selection.id) : undefined;
+  let target: Point, front: number, depth: number;
+  if (item) {
+    target = item;
+    front = Math.PI / 2 + item.rotation * Math.PI / 180;
+    depth = item.depth;
+  } else if (wall) {
+    const a = plan.nodes[wall.a], b = plan.nodes[wall.b];
+    target = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    front = Math.PI / 2 + Math.atan2(b.y - a.y, b.x - a.x);
+    depth = wall.thickness;
+  } else return;
+  const rooms = layout.rooms.filter(room => wall ? room.nodeIds.includes(wall.a) && room.nodeIds.includes(wall.b)
+    : pointInPolygon(target, room.vertices));
+  const offsets = wall ? [0, Math.PI, .45, -.45, Math.PI - .45, Math.PI + .45] : [0, .45, -.45, .92, -.92, 1.57, -1.57, Math.PI];
+  const drop = !item ? 25 : ['wardrobe', 'shelf', 'fridge', 'lamp'].includes(item.kind) ? 58 : 104;
+  for (const gap of [215, 154, 102, 62, 33]) {
+    const range = gap + depth / 2;
+    for (const offset of offsets) {
+      const angle = front + offset;
+      const p = { x: target.x + range * Math.cos(angle), y: target.y + range * Math.sin(angle) };
+      if (!canStand(layout, p) || (rooms.length && !rooms.some(r => pointInPolygon(p, r.vertices)))) continue;
+      if (plan.walls.some(w => w !== wall && intersection(p, target, plan.nodes[w.a], plan.nodes[w.b]))) continue;
+      return { ...p, angle: angle - Math.PI, pitch: -Math.atan2(drop, range) };
+    }
+  }
+  const fallback = rooms[0] && roomStart(layout, rooms[0]);
+  if (fallback) return { ...fallback, angle: Math.atan2(target.y - fallback.y, target.x - fallback.x),
+    pitch: -Math.atan2(drop, distance(fallback, target)) };
+}
+
+export function buildWalkthrough(plan: Plan, selection: Selection = null): WalkthroughGeometry {
   const openingsByWall = new Map<string, Opening[]>();
   for (const opening of plan.openings) {
     const openings = openingsByWall.get(opening.wallId);
@@ -161,7 +221,7 @@ export function buildWalkthrough(plan: Plan): WalkthroughGeometry {
     else openingsByWall.set(opening.wallId, [opening]);
   }
   const spans = plan.walls.flatMap(wall =>
-    wallSpans(plan.nodes[wall.a], plan.nodes[wall.b], wall.thickness, openingsByWall.get(wall.id) ?? []));
+    wallSpans(wall.id, plan.nodes[wall.a], plan.nodes[wall.b], wall.thickness, openingsByWall.get(wall.id) ?? []));
   const footprints: Footprint[] = [
     ...spans.filter(span => span.kind !== 'door'),
     ...plan.furniture.map(({ x, y, width, depth, rotation }) => ({ x, y, width, depth, angle: rotation * Math.PI / 180 })),
@@ -178,7 +238,8 @@ export function buildWalkthrough(plan: Plan): WalkthroughGeometry {
     { x: x + halfX + FLOOR_MARGIN, y: y + halfY + FLOOR_MARGIN },
   ]));
   const layout = { wallSpans: spans, colliders, bounds, rooms: findRooms(plan), start: null };
-  return { ...layout, start: startPosition(layout) };
+  const focused = selection && selectionStart(plan, layout, selection);
+  return { ...layout, start: focused ?? startPosition(layout) };
 }
 
 export function moveWalkthrough(layout: WalkthroughGeometry, start: Point, delta: Point): Point {

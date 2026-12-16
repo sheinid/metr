@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pointInPolygon } from '../src/geometry.ts';
+import { activePlan, demoProject } from '../src/model.ts';
 import type { Furniture, Plan } from '../src/model.ts';
-import { buildWalkthrough, moveWalkthrough } from '../src/walkthrough/geometry.ts';
+import { buildWalkthrough, courtyardStart, moveWalkthrough, roomStart } from '../src/walkthrough/geometry.ts';
 
 const table: Furniture = {
   id: 'table', kind: 'table', name: 'Стол', x: 0, y: 120,
@@ -99,4 +100,33 @@ test('an unfinished plan can be explored but an empty plan has no start', () => 
   assert.ok(layout.start);
   const end = moveWalkthrough(layout, layout.start, { x: 0, y: 1000 });
   assert.ok(end.y < layout.bounds.maxY);
+});
+
+test('the demo has a free camera position in every room and a courtyard view just beyond its entrance', () => {
+  const layout = buildWalkthrough(activePlan(demoProject()));
+  for (const room of layout.rooms) {
+    const start = roomStart(layout, room);
+    assert.ok(start && pointInPolygon(start, room.vertices), room.label?.name);
+    assert.notEqual(moveWalkthrough(layout, start, { x: .001, y: 0 }).x, start.x);
+  }
+  const outside = courtyardStart(layout);
+  assert.ok(outside.y > 700 && Math.abs(outside.x - 630) < 1);
+  assert.ok(!layout.rooms.some(room => pointInPolygon(outside, room.vertices)));
+  const hall = moveWalkthrough(layout, outside, { x: 0, y: -160 });
+  assert.equal(layout.rooms.find(room => pointInPolygon(hall, room.vertices))?.label?.id, 'hall');
+});
+
+test('the 3D view opens facing a selected object in the right room', () => {
+  const plan = activePlan(demoProject());
+  const item = plan.furniture.find(f => f.kind === 'bed')!;
+  const bed = buildWalkthrough(plan, { kind: 'furniture', id: item.id });
+  const room = bed.rooms.find(r => r.label?.id === 'bedroom')!;
+  assert.ok(bed.start && pointInPolygon(bed.start, room.vertices));
+  const direction = Math.atan2(item.y - bed.start.y, item.x - bed.start.x);
+  assert.ok(Math.cos(direction - bed.start.angle) > .9999);
+  assert.ok((bed.start.pitch ?? 0) < 0);
+  const wall = buildWalkthrough(plan, { kind: 'wall', id: 'w1' });
+  assert.ok(wall.start && pointInPolygon(wall.start, room.vertices));
+  const focus = buildWalkthrough(plan, { kind: 'room', id: room.id });
+  assert.deepEqual(focus.start, roomStart(focus, room));
 });

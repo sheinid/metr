@@ -1,9 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpFromLine, Check, ChevronDown, Copy, DoorOpen, Download, FilePlus2, FolderOpen, Grid2X2, Hand, ImagePlus, Keyboard, Layers2, Maximize2, MousePointer2, MoveHorizontal, PanelTop, Pencil, Plus, Redo2, RotateCw, Ruler, Settings2, Sofa, Trash2, Undo2, Wallpaper, X, BrickWall, CheckCheck, AlertCircle, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpFromLine, Check, ChevronDown, Copy, DoorOpen, Download, FilePlus2, FolderOpen, Grid2X2, Hand, ImagePlus, Keyboard, Layers2, Maximize2, MousePointer2, MoveHorizontal, PanelTop, Palette, Pencil, Plus, Redo2, RotateCw, Ruler, Settings2, Sofa, Trash2, Undo2, Wallpaper, X, BrickWall, CheckCheck, AlertCircle, SlidersHorizontal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Button, Description, Dropdown, Input, Kbd, Label, Modal as HeroModal, SearchField, Separator, Slider, Switch, Tabs, TextField, ToggleButton, ToggleButtonGroup, Toolbar, Tooltip, Toast, toast as notify } from '@heroui/react';
 import { DimensionField as NumberField, IconButton } from './components/EditorControls';
 import { PlanCanvas } from './components/PlanCanvas';
+import { FinishControl, InteriorDialog } from './components/InteriorStyles';
 import { WalkthroughDialog } from './components/WalkthroughDialog';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { CanvasHandle } from './components/PlanCanvas';
@@ -13,6 +14,8 @@ import type { FurnitureKind, Plan, Project, Selection, Tool, Furniture, Opening 
 import { distance, meters, round, squareMeters, uid, clamp } from './geometry';
 import type { Point } from './geometry';
 import { downloadFile, parseProject, safeUrl, STORAGE_KEY, MAX_PRODUCT_URL_LENGTH } from './storage';
+import type { StyleTarget } from './interior';
+import { applyStyle, floorColor, floorStyle, furnitureColor, furnitureStyle } from './interior';
 import { useHistory } from './useHistory';
 
 const PlannerDialog = import.meta.env.MODE === 'pages' ? null : lazy(() => import('./components/PlannerDialog'));
@@ -43,6 +46,7 @@ export default function App() {
   const plan = activePlan(project), rooms = findRooms(plan), area = rooms.reduce((sum, r) => sum + r.area, 0);
   const [plannerStatus,setPlannerStatus] = useState({enabled:false,agentAvailable:false}), [plannerOpen,setPlannerOpen] = useState(false);
   useEffect(() => { if(import.meta.env.MODE==='pages')return; const controller = new AbortController(); void fetch('/api/planner/status',{signal:controller.signal}).then(r=>r.ok?r.json():null).then(value=>{if(!controller.signal.aborted)setPlannerStatus({enabled:value?.enabled===true,agentAvailable:value?.agentAvailable===true});}).catch(()=>{});return ()=>controller.abort(); },[]);
+  const [styleTarget, setStyleTarget] = useState<StyleTarget | null>(null);
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
   const [selection, setSelection] = useState<Selection>(null), [tool, setTool] = useState<Tool>('select');
   const [grid, setGrid] = useState(true), [dimensions, setDimensions] = useState(true), [snap, setSnap] = useState(true);
@@ -51,6 +55,7 @@ export default function App() {
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error' | 'unreadable'>(initial.warning ? 'unreadable' : 'saved');
   const lastSaved = useRef(initial.hasProject ? initial.project : null);
   const unreadable = useRef(initial.recovery);
+  const initialReadError = useRef(Boolean(initial.warning));
   const [creatingDemo, setCreatingDemo] = useState(false), [mobilePanel, setMobilePanel] = useState<'catalog' | 'inspector' | null>(null);
   const catalogPointer = useRef<{ kind: FurnitureKind; start: Point; pointerId: number; element: HTMLButtonElement; active: boolean } | null>(null);
   const suppressCatalogClick = useRef(false);
@@ -113,7 +118,7 @@ export default function App() {
   const setActiveTool = (next: Tool) => { setTool(next); if (next !== 'select' && next !== 'passage') setSelection(null); };
   useEffect(() => {
     if (lastSaved.current === project) {
-      setSaveStatus(initial.warning && project === initial.project && unreadable.current !== null ? 'unreadable' : 'saved');
+      setSaveStatus(initialReadError.current ? 'unreadable' : 'saved');
       return;
     }
     setSaveStatus('saving');
@@ -127,6 +132,7 @@ export default function App() {
         }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(projectRef.current));
         lastSaved.current = projectRef.current;
+        initialReadError.current = false;
         setSaveStatus('saved');
       } catch { setSaveStatus('error'); }
     };
@@ -139,7 +145,7 @@ export default function App() {
       window.removeEventListener('pagehide', save);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [project, projectRef, initial]);
+  }, [project, projectRef]);
   useEffect(() => {
     const list = variantList.current; if (!list) return;
     const reveal = () => list.querySelector<HTMLElement>('[role="tab"][data-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -153,7 +159,12 @@ export default function App() {
   const selectedOpening = selection?.kind === 'opening' ? plan.openings.find(o => o.id === selection.id) : undefined;
   const selectedRoom = selection?.kind === 'room' ? rooms.find(r => r.id === selection.id) : undefined;
   const openingWall = selectedOpening ? plan.walls.find(w => w.id === selectedOpening.wallId) : undefined;
+  const itemStyle = furnitureStyle(plan, selectedFurniture);
+  const itemColor = selectedFurniture && furnitureColor(itemStyle, selectedFurniture);
+  const roomStyle = floorStyle(plan, selectedRoom?.label);
+  const roomFloorColor = floorColor(roomStyle, selectedRoom?.label);
   const changeFurniture = (changes: Partial<Furniture>) => changePlan(p => ({ ...p, furniture: p.furniture.map(f => f.id === selection?.id ? { ...f, ...changes } : f) }));
+  const changeColor = (color: string) => changeFurniture(itemStyle.id === 'original' ? { color } : { styleColor: color });
   const deleteSelected = useCallback(() => { if (selection && selection.kind !== 'room') { changePlan(p => removeSelection(p, selection)); setSelection(null); } }, [selection, changePlan]);
   const duplicateSelected = useCallback(() => {
     if (selection?.kind !== 'furniture') return;
@@ -165,7 +176,7 @@ export default function App() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (catalogPointer.current?.active) { e.preventDefault(); return; }
-      if (plannerOpen || walkthroughOpen) return;
+      if (plannerOpen || walkthroughOpen || styleTarget) return;
       if (modal) { if (e.key === 'Escape') setModal(null); return; }
       const editable = (e.target as HTMLElement).closest('input,textarea,select,[contenteditable],[role=menu],[role=listbox]');
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
@@ -253,7 +264,7 @@ export default function App() {
   const filtered = CATALOG.filter(c => (category === 'Все' || c.category === category) && c.name.toLowerCase().includes(query.toLowerCase()));
   const draggedCatalogItem = catalogDrag && !catalogDrag.overCanvas ? CATALOG.find(item => item.kind === catalogDrag.kind) : undefined;
   const ghost = compareId && compareId !== plan.id ? project.variants.find(v => v.id === compareId) : undefined;
-  const roomLabel = (changes: { name?: string; color?: string }) => {
+  const roomLabel = (changes: { name?: string; color?: string; styleColor?: string }) => {
     if (!selectedRoom) return;
     changePlan(p => {
       const label = selectedRoom.label ?? { id: uid(), ...selectedRoom.center, name: 'Комната', color: '#f2eee5' };
@@ -334,7 +345,7 @@ export default function App() {
                     if (suppressCatalogClick.current && e.detail > 0) { suppressCatalogClick.current = false; e.preventDefault(); return; }
                     suppressCatalogClick.current = false; addFurniture(item.kind);
                   }}>
-                  <div className="catalog-preview"><svg className="catalog-glyph" viewBox={`${-item.width / 2 - 25} ${-item.depth / 2 - 25} ${item.width + 50} ${item.depth + 50}`} aria-hidden="true"><FurnitureGlyph item={{ ...item, id: '', x: 0, y: 0, rotation: 0, url: '' }} /></svg><Plus className="catalog-add" size={14} /></div>
+                  <div className="catalog-preview"><svg className="catalog-glyph" viewBox={`${-item.width / 2 - 25} ${-item.depth / 2 - 25} ${item.width + 50} ${item.depth + 50}`} aria-hidden="true"><FurnitureGlyph style={furnitureStyle(plan)} item={{ ...item, id: '', x: 0, y: 0, rotation: 0, url: '' }} /></svg><Plus className="catalog-add" size={14} /></div>
                   <span className="catalog-name">{item.name}</span><small>{item.width} × {item.depth} см</small>
                 </button>)}</div>
                 {!filtered.length && <div className="empty-search"><p>Ничего не найдено</p><Button size="sm" variant="tertiary" onPress={() => { setQuery(''); setCategory('Все'); }}>Сбросить поиск</Button></div>}
@@ -343,7 +354,7 @@ export default function App() {
             </Tabs.Panel>
             <Tabs.Panel id="rooms" className="rooms-panel">
               <p className="panel-description">Площади по осевым линиям стен</p>
-              {rooms.map((room, index) => <Button key={room.id} variant="ghost" className={`room-list-item ${selection?.id === room.id ? 'selected' : ''}`} onPress={() => { setSelection({ kind: 'room', id: room.id }); setTool('select'); setMobilePanel('inspector'); }}><span className="room-color" style={{ background: room.label?.color ?? '#eeeade' }} /><span>{room.label?.name ?? `Комната ${index + 1}`}</span><small>{squareMeters(room.area)} м²</small></Button>)}
+              {rooms.map((room, index) => <Button key={room.id} variant="ghost" className={`room-list-item ${selection?.id === room.id ? 'selected' : ''}`} onPress={() => { setSelection({ kind: 'room', id: room.id }); setTool('select'); setMobilePanel('inspector'); }}><span className="room-color" style={{ background: floorColor(floorStyle(plan, room.label), room.label) }} /><span>{room.label?.name || `Комната ${index + 1}`}</span><small>{squareMeters(room.area)} м²</small></Button>)}
               {!rooms.length && <p className="panel-description">Замкните контур стен, чтобы создать комнату.</p>}
             </Tabs.Panel>
           </Tabs>
@@ -352,9 +363,21 @@ export default function App() {
         </aside>
 
         <Tabs className="editor" variant="secondary" selectedKey={plan.id} onSelectionChange={key => selectVariant(String(key))}>
-          <Tabs.ListContainer ref={variantList} className="variant-list"><Tabs.List aria-label="Варианты планировки">{project.variants.map(variant => <Tabs.Tab key={variant.id} id={variant.id}><span className="variant-name" title={variant.name}>{variant.name}</span><Tabs.Indicator /></Tabs.Tab>)}</Tabs.List></Tabs.ListContainer>
+          <Tabs.ListContainer ref={variantList} className="variant-list">
+            <Tabs.List aria-label="Варианты планировки">
+              {project.variants.map((variant, index) => <Tabs.Tab key={variant.id} id={variant.id} aria-label={variant.name}>
+                <span className="variant-index" title={variant.name} aria-hidden="true">{index + 1}</span>
+                <span className="variant-name" title={variant.name}>{variant.name}</span>
+                <Tabs.Indicator />
+              </Tabs.Tab>)}
+            </Tabs.List>
+          </Tabs.ListContainer>
           <div className="variant-actions">
-            <WalkthroughDialog plan={plan} isOpen={walkthroughOpen} onOpenChange={setWalkthroughOpen} />
+            <Button className="interior-entry" size="sm" variant="secondary" aria-label="Стили интерьера" onPress={() => setStyleTarget('all')}>
+              <Palette size={16} aria-hidden="true" /><span>Стили</span>
+            </Button>
+            <WalkthroughDialog plan={plan} selection={selection} isOpen={walkthroughOpen} onOpenChange={setWalkthroughOpen}
+              onStyleChange={id => changePlan(p => applyStyle(p, 'all', id))} />
             {PlannerDialog && plannerStatus.enabled && <Button className="planner-entry" size="sm" variant="secondary" aria-label="Улучшить план" onPress={()=>setPlannerOpen(true)}><SlidersHorizontal size={16}/><span>Улучшить план</span></Button>}<IconButton label="Создать копию варианта" onPress={() => openModal('variant')}><Plus size={16} /></IconButton>
             {project.variants.length > 1 && <div className="compare-control"><Dropdown><Button size="sm" variant={compareId ? 'secondary' : 'ghost'} aria-label="Наложить вариант"><Layers2 size={15} /><span>{ghost ? ghost.name : 'Сравнить'}</span><ChevronDown size={12} /></Button><Dropdown.Popover><Dropdown.Menu aria-label="Наложение вариантов" selectionMode="single" selectedKeys={[compareId || 'none']} onAction={key => setCompareId(key === 'none' ? '' : String(key))}><Dropdown.Item id="none" textValue="Без наложения"><Label>Без наложения</Label><Dropdown.ItemIndicator /></Dropdown.Item>{project.variants.filter(v => v.id !== plan.id).map(v => <Dropdown.Item key={v.id} id={v.id} textValue={v.name}><Label>{v.name}</Label><Dropdown.ItemIndicator /></Dropdown.Item>)}</Dropdown.Menu></Dropdown.Popover></Dropdown>{compareId && <IconButton label="Убрать сравнение" onPress={() => setCompareId('')}><X size={14} /></IconButton>}</div>}
           </div>
@@ -366,13 +389,15 @@ export default function App() {
           <div className="inspector-scroll">
             {selectedFurniture ? <>
               <div className="selection-title"><span className="selection-kind">Предмет</span><Input aria-label="Название предмета" className="object-name" maxLength={100} value={selectedFurniture.name} onChange={e => changeFurniture({ name: e.target.value })} /></div>
+              <FinishControl plan={plan} target={{ kind: 'furniture', id: selectedFurniture.id }} onPress={setStyleTarget} />
               <section className="property-section"><h3>Размеры</h3><div className="field-row"><NumberField label="Ширина" value={selectedFurniture.width} min={10} onChange={width => changeFurniture({ width })} /><NumberField label="Глубина" value={selectedFurniture.depth} min={10} onChange={depth => changeFurniture({ depth })} /></div><div className="field-row"><NumberField label="Поворот" value={selectedFurniture.rotation} min={-360} max={360} suffix="°" step={15} onChange={rotation => changeFurniture({ rotation })} /><Button className="rotate-button" variant="secondary" size="sm" onPress={() => changeFurniture({ rotation: (selectedFurniture.rotation + 90) % 360 })}><RotateCw size={14} />На 90°</Button></div></section>
               <section className="property-section"><h3>Положение</h3><div className="field-row"><NumberField label="X" value={selectedFurniture.x} min={-100000} onChange={x => changeFurniture({ x })} /><NumberField label="Y" value={selectedFurniture.y} min={-100000} onChange={y => changeFurniture({ y })} /></div></section>
-              <section className="property-section"><h3>Цвет</h3><div className="swatches">{PALETTE.map(color => <Button key={color} variant="ghost" size="sm" isIconOnly style={{ background: color }} aria-label={`Цвет ${color}`} aria-pressed={selectedFurniture.color === color} className={selectedFurniture.color === color ? 'selected' : ''} onPress={() => changeFurniture({ color })}>{selectedFurniture.color === color && <Check size={14} />}</Button>)}<label className="custom-color"><Plus size={14} /><input aria-label="Свой цвет предмета" type="color" value={selectedFurniture.color} onChange={e => changeFurniture({ color: e.target.value })} /></label></div></section>
+              <section className="property-section"><h3>Цвет</h3><div className="swatches">{PALETTE.map(color => <Button key={color} variant="ghost" size="sm" isIconOnly style={{ background: color }} aria-label={`Цвет ${color}`} aria-pressed={itemColor === color} className={itemColor === color ? 'selected' : ''} onPress={() => changeColor(color)}>{itemColor === color && <Check size={14} />}</Button>)}<label className="custom-color"><Plus size={14} /><input aria-label="Свой цвет предмета" type="color" value={itemColor} onChange={e => changeColor(e.target.value)} /></label></div></section>
               <section className="property-section"><TextField variant="secondary" value={selectedFurniture.url} onChange={url => changeFurniture({ url })}><Label>Ссылка на товар</Label><Input aria-label="Ссылка на товар" maxLength={MAX_PRODUCT_URL_LENGTH} placeholder="https://…" /></TextField>{safeUrl(selectedFurniture.url) && <a className="external-link" href={safeUrl(selectedFurniture.url)} target="_blank" rel="noreferrer">Открыть товар ↗</a>}</section>
               <div className="selection-actions"><Button variant="secondary" size="sm" onPress={duplicateSelected}><Copy size={14} />Дублировать</Button><IconButton label="Удалить предмет" variant="danger-soft" onPress={deleteSelected}><Trash2 size={16} /></IconButton></div><p className="property-hint">Потяните за угол рамки, чтобы изменить размер. Круглая ручка поворачивает предмет.</p>
             </> : selectedWall ? <>
               <div className="selection-title"><span className="selection-kind">Конструкция</span><h2>Стена</h2><span className="object-dimensions">{meters(distance(plan.nodes[selectedWall.a], plan.nodes[selectedWall.b]))} м</span></div>
+              <FinishControl plan={plan} target={{ kind: 'wall', id: selectedWall.id }} onPress={setStyleTarget} />
               <section className="property-section"><h3>Размеры</h3><NumberField label="Длина стены" min={10} value={distance(plan.nodes[selectedWall.a], plan.nodes[selectedWall.b])} onChange={length => changePlan(p => resizeWall(p, selectedWall.id, length))} /><NumberField label="Толщина стены" min={5} max={100} value={selectedWall.thickness} onChange={thickness => changePlan(p => ({ ...p, walls: p.walls.map(w => w.id === selectedWall.id ? { ...w, thickness } : w) }))} /></section>
               <section className="property-section"><h3>Начало стены</h3><div className="field-row"><NumberField label="Начало X" value={plan.nodes[selectedWall.a].x} min={-100000} onChange={x => changePlan(p => moveNodes(p, { [selectedWall.a]: { ...p.nodes[selectedWall.a], x } }))} /><NumberField label="Начало Y" value={plan.nodes[selectedWall.a].y} min={-100000} onChange={y => changePlan(p => moveNodes(p, { [selectedWall.a]: { ...p.nodes[selectedWall.a], y } }))} /></div></section>
               <section className="property-section"><h3>Конец стены</h3><div className="field-row"><NumberField label="Конец X" value={plan.nodes[selectedWall.b].x} min={-100000} onChange={x => changePlan(p => moveNodes(p, { [selectedWall.b]: { ...p.nodes[selectedWall.b], x } }))} /><NumberField label="Конец Y" value={plan.nodes[selectedWall.b].y} min={-100000} onChange={y => changePlan(p => moveNodes(p, { [selectedWall.b]: { ...p.nodes[selectedWall.b], y } }))} /></div></section>
@@ -382,13 +407,15 @@ export default function App() {
               <section className="property-section"><h3>Размер и положение</h3><NumberField label="Ширина проёма" value={selectedOpening.width} min={20} max={Math.floor(distance(plan.nodes[openingWall.a], plan.nodes[openingWall.b]) - 4)} onChange={width => changeOpening({ width })} /><NumberField label="От начала стены" value={selectedOpening.t * distance(plan.nodes[openingWall.a], plan.nodes[openingWall.b])} min={0} onChange={n => changeOpening({ t: n / distance(plan.nodes[openingWall.a], plan.nodes[openingWall.b]) })} /><p className="property-hint">Расстояние до центра проёма. Перетаскивайте проём вдоль стены, чтобы изменить положение.</p></section>
               {selectedOpening.kind === 'door' && <Button variant="secondary" size="sm" fullWidth onPress={() => changeOpening({ swing: selectedOpening.swing === 1 ? -1 : 1 })}><RotateCw size={14} />Изменить открывание</Button>}<Button className="delete-object" variant="danger-soft" size="sm" fullWidth onPress={deleteSelected}><Trash2 size={14} />Удалить проём</Button>
             </> : selectedRoom ? <>
-              <div className="selection-title"><span className="selection-kind">Помещение</span><h2>{selectedRoom.label?.name ?? 'Комната'}</h2><div className="area-value">{squareMeters(selectedRoom.area)}<span>м²</span></div></div>
+              <div className="selection-title"><span className="selection-kind">Помещение</span><h2>{selectedRoom.label?.name || `Комната ${rooms.indexOf(selectedRoom) + 1}`}</h2><div className="area-value">{squareMeters(selectedRoom.area)}<span>м²</span></div></div>
+              <FinishControl plan={plan} target={{ kind: 'room', room: selectedRoom }} onPress={setStyleTarget} />
               <section className="property-section"><TextField variant="secondary" value={selectedRoom.label?.name ?? ''} onChange={name => roomLabel({ name })}><Label>Название комнаты</Label><Input aria-label="Название комнаты" maxLength={100} placeholder="Комната" /></TextField></section>
-              <section className="property-section"><h3>Цвет пола</h3><div className="swatches">{['#f2eee5','#eaf0ec','#f4ede3','#e9eff1','#f0eee9','#ede6ef'].map(color => <Button key={color} variant="ghost" size="sm" isIconOnly aria-label={`Цвет пола ${color}`} aria-pressed={selectedRoom.label?.color === color} style={{ background: color }} onPress={() => roomLabel({ color })} className={selectedRoom.label?.color === color ? 'selected' : ''}>{selectedRoom.label?.color === color && <Check size={14} />}</Button>)}</div></section>
+              <section className="property-section"><h3>Цвет пола</h3><div className="swatches">{['#f2eee5','#eaf0ec','#f4ede3','#e9eff1','#f0eee9','#ede6ef'].map(color => <Button key={color} variant="ghost" size="sm" isIconOnly aria-label={`Цвет пола ${color}`} aria-pressed={roomFloorColor === color} style={{ background: color }} onPress={() => roomLabel(roomStyle.id === 'original' ? { color } : { styleColor: color })} className={roomFloorColor === color ? 'selected' : ''}>{roomFloorColor === color && <Check size={14} />}</Button>)}</div></section>
               <p className="property-hint">Площадь считается по осевым линиям стен и меняется вместе с контуром.</p>
             </> : <>
               <div className="selection-title"><h2>План квартиры</h2><div className="area-value">{squareMeters(area)}<span>м²</span></div><p className="area-caption">Площадь по осевым линиям стен</p></div>
               {PlannerDialog && plannerStatus.enabled && plan.improvement && <section className="property-section improvement-summary"><h3>Идея варианта</h3><p>{plan.improvement.engine==='local'?plan.improvement.summary.replace(' Стены и существующая мебель сохранены.',''):plan.improvement.summary}</p><Button size="sm" variant="secondary" fullWidth onPress={()=>setPlannerOpen(true)}>Задание и покупки</Button></section>}
+              <FinishControl plan={plan} target="all" onPress={setStyleTarget} />
               <dl className="project-stats"><div><dt>Помещений</dt><dd>{rooms.length}</dd></div><div><dt>Предметов</dt><dd>{plan.furniture.length}</dd></div><div><dt>Стен</dt><dd>{plan.walls.length}</dd></div></dl>
               <section className="property-section"><div className="section-heading"><h3>Текущий вариант</h3><div className="inline-actions"><IconButton label="Переименовать вариант" onPress={() => openModal('rename')}><Pencil size={14} /></IconButton><IconButton label="Удалить вариант" isDisabled={project.variants.length < 2} onPress={() => openModal('deleteVariant')}><Trash2 size={14} /></IconButton></div></div><p className="current-variant">{plan.name}</p><Button variant="secondary" size="sm" fullWidth onPress={() => openModal('variant')}><Copy size={14} />Копировать вариант</Button></section>
               <p className="property-hint selection-tip">Выберите объект на плане, чтобы изменить его размеры и положение.</p>
@@ -409,10 +436,17 @@ export default function App() {
         const copies=plans.map(p=>({...structuredClone(p),id:uid()})), index=plans.findIndex(p=>p.id===activeId);
         update(p=>({...p,variants:[...p.variants,...copies],activeId:copies[Math.max(0,index)].id}));setSelection(null);setCompareId('');setTool('select');setPlannerOpen(false);notice('Добавлено в проект');
       }}/>}</Suspense>
+      {styleTarget && <InteriorDialog plan={plan} initialTarget={styleTarget} onClose={() => setStyleTarget(null)}
+        onApply={(target, id, walk) => {
+          changePlan(p => applyStyle(p, target, id));
+          setStyleTarget(null);
+          setMobilePanel(null);
+          if (walk) setWalkthroughOpen(true);
+        }} />}
       <Toast.Provider placement="bottom" maxVisibleToasts={2} width={420} />
 
       {catalogDrag && draggedCatalogItem && <div className="catalog-drag-preview" style={{ left: catalogDrag.x, top: catalogDrag.y }} aria-hidden="true">
-        <svg viewBox={`${-draggedCatalogItem.width / 2 - 10} ${-draggedCatalogItem.depth / 2 - 10} ${draggedCatalogItem.width + 20} ${draggedCatalogItem.depth + 20}`}><FurnitureGlyph item={{ ...draggedCatalogItem, id: 'catalog-pointer-preview', x: 0, y: 0, rotation: 0, url: '' }}/></svg>
+        <svg viewBox={`${-draggedCatalogItem.width / 2 - 10} ${-draggedCatalogItem.depth / 2 - 10} ${draggedCatalogItem.width + 20} ${draggedCatalogItem.depth + 20}`}><FurnitureGlyph style={furnitureStyle(plan)} item={{ ...draggedCatalogItem, id: 'catalog-pointer-preview', x: 0, y: 0, rotation: 0, url: '' }}/></svg>
       </div>}
       <HeroModal.Backdrop isOpen={modal !== null} onOpenChange={open => { if (!open) setModal(null); }}>
         <HeroModal.Container placement="center" size="sm"><HeroModal.Dialog className="editor-dialog">

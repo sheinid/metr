@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, RotateCcw, X } from 'lucide-react';
-import { Button, Kbd, Modal } from '@heroui/react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, ChevronDown, RotateCcw, X } from 'lucide-react';
+import { Button, Dropdown, Kbd, Label, Modal } from '@heroui/react';
 import { clamp, pointInPolygon } from '../geometry';
-import type { Plan } from '../model';
-import { buildWalkthrough, moveWalkthrough } from '../walkthrough/geometry';
+import { WalkthroughStyles } from './InteriorStyles';
+import type { StyleId } from '../interior';
+import { floorColor, floorStyle, furnitureColor, furnitureStyle, wallStyle } from '../interior';
+import type { Plan, Selection } from '../model';
+import { buildWalkthrough, courtyardStart, moveWalkthrough, roomStart } from '../walkthrough/geometry';
 import type { WalkthroughGeometry, WalkthroughStart } from '../walkthrough/geometry';
 import type { WalkthroughScene } from '../walkthrough/scene';
 
@@ -30,12 +33,27 @@ function mapTransform({ x, y, angle }: WalkthroughStart) {
 function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: WalkthroughGeometry; start: WalkthroughStart }) {
   const stage = useRef<HTMLDivElement>(null);
   const marker = useRef<SVGGElement>(null);
-  const pose = useRef({ ...start, pitch: START_PITCH });
+  const pose = useRef({ ...start, pitch: start.pitch ?? START_PITCH });
   const controls = useRef(new Map<string, Control>());
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const requestFrame = useRef<() => void>(() => {});
+  const latest = useRef({ plan, layout });
+  const refreshInterior = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (latest.current.plan === plan) return;
+    latest.current = { plan, layout };
+    refreshInterior.current();
+  }, [plan, layout]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable' | 'load-error'>('loading');
-  const [roomName, setRoomName] = useState('');
+  const [roomIndex, setRoomIndex] = useState(-1);
+  const [locationsOpen, setLocationsOpen] = useState(false);
+  const destinations = useMemo(() => locationsOpen ? layout.rooms.map(room => roomStart(layout, room)) : [], [layout, locationsOpen]);
+  const locationName = (index: number) => index < 0 ? 'Двор' : layout.rooms[index]?.label?.name || `Комната ${index + 1}`;
+  function moveTo(next: WalkthroughStart) {
+    controls.current.clear();
+    pose.current = { ...next, pitch: next.pitch ?? START_PITCH };
+    requestFrame.current();
+  }
 
   const startControl = useCallback((id: string, direction: Direction, minimumSeconds: number) => {
     if (controls.current.get(id)?.held) return;
@@ -59,13 +77,13 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
     const step = 152 * seconds / Math.hypot(ahead, across);
     const cos = Math.cos(current.angle);
     const sin = Math.sin(current.angle);
-    const next = moveWalkthrough(layout, current, {
+    const next = moveWalkthrough(latest.current.layout, current, {
       x: (ahead * cos - across * sin) * step,
       y: (ahead * sin + across * cos) * step,
     });
     current.x = next.x;
     current.y = next.y;
-  }, [layout]);
+  }, []);
 
   useEffect(() => {
     const element = stage.current;
@@ -95,8 +113,9 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
       const current = pose.current;
       scene.draw(current, current.angle, current.pitch);
       marker.current?.setAttribute('transform', mapTransform(current));
+      const { layout } = latest.current;
       const room = layout.rooms.findIndex(item => pointInPolygon(current, item.vertices));
-      setRoomName(room < 0 ? '' : layout.rooms[room].label?.name || `Комната ${room + 1}`);
+      setRoomIndex(room);
     }
     requestFrame.current = request;
 
@@ -147,11 +166,18 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
         setStatus('load-error');
         return;
       }
-      scene = module.createWalkthroughScene(plan, layout);
+      scene = module.createWalkthroughScene(latest.current.plan, latest.current.layout);
       if (!scene) {
         unavailable();
         return;
       }
+      refreshInterior.current = () => {
+        if (!scene) return;
+        try {
+          scene.updateInterior(latest.current.plan, latest.current.layout);
+          request();
+        } catch { unavailable(); }
+      };
       element.append(scene.canvas);
       scene.canvas.addEventListener('webglcontextlost', unavailable);
       observer.observe(element);
@@ -162,6 +188,7 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
 
     return () => {
       live = false;
+      refreshInterior.current = () => {};
       release();
       disposeScene();
       dialog?.removeEventListener('keydown', onKeyDown);
@@ -169,8 +196,9 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
       window.removeEventListener('blur', release);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [plan, layout, advance, startControl, endControl]);
+  }, [advance, startControl, endControl]);
 
+  const wallColors = useMemo(() => new Map(plan.walls.map(w => [w.id, wallStyle(plan, w).planWall])), [plan]);
   const { minX, minY, maxX, maxY } = layout.bounds;
   const mapWidth = maxX - minX;
   const mapHeight = maxY - minY;
@@ -203,7 +231,7 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
           }}
         />
         {status === 'loading' && <p className="walkthrough-message" role="status">Загружаем 3D-прогулку…</p>}
-        {status === 'unavailable' && <p className="walkthrough-message" role="status">Не удалось открыть 3D-прогулку. Можно вернуться к плану.</p>}
+        {status === 'unavailable' && <p className="walkthrough-message" role="status">Не удалось открыть 3D-прогулку. Для неё нужен WebGL 2. Редактор плана по-прежнему доступен.</p>}
         {status === 'load-error' && <p className="walkthrough-message" role="status">Не удалось загрузить 3D-прогулку. Обновите страницу, чтобы повторить.</p>}
         {status === 'ready' && (
           <>
@@ -211,19 +239,37 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
               <svg role="img" aria-label="Положение и направление камеры"
                 viewBox={`${minX} ${minY} ${mapWidth} ${mapHeight}`}>
                 {layout.rooms.map((room, i) => <polygon key={i} points={room.vertices.map(p => `${p.x},${p.y}`).join(' ')}
-                  fill={room.label?.color ?? '#eeeade'} />)}
+                  fill={floorColor(floorStyle(plan, room.label), room.label)} />)}
                 {plan.furniture.map(item => <rect key={item.id} width={item.width} height={item.depth} rx={2}
-                  x={-item.width / 2} y={-item.depth / 2} fill={item.color}
+                  x={-item.width / 2} y={-item.depth / 2} fill={furnitureColor(furnitureStyle(plan, item), item)}
                   transform={`translate(${item.x} ${item.y}) rotate(${item.rotation})`} />)}
                 {layout.wallSpans.map((wall, i) => wall.kind !== 'door' && <rect key={i} width={wall.width} height={wall.depth}
-                  x={-wall.width / 2} y={-wall.depth / 2} fill={wall.kind === 'window' ? '#83a6b0' : '#655d52'}
+                  x={-wall.width / 2} y={-wall.depth / 2} fill={wall.kind === 'window' ? '#83a6b0' : wallColors.get(wall.wallId)}
                   transform={mapTransform(wall)} />)}
                 <g ref={marker} transform={mapTransform(start)}>
                   <path d="M7 0 -3 4.7 -2 0 -3 -4.7Z" transform={`scale(${markerScale})`}
                     fill="var(--accent)" stroke="var(--surface)" strokeWidth="1" />
                 </g>
               </svg>
-              {roomName && <span className="walkthrough-room" title={roomName}>{roomName}</span>}
+              <Dropdown isOpen={locationsOpen} onOpenChange={setLocationsOpen}>
+                <Button className="walkthrough-room" variant="ghost" aria-label="Перейти в комнату или во двор">
+                  <span>{locationName(roomIndex)}</span><ChevronDown size={14} aria-hidden="true" />
+                </Button>
+                <Dropdown.Popover>
+                  <Dropdown.Menu aria-label="Куда перейти" selectionMode="single" selectedKeys={[String(roomIndex)]}
+                    onAction={key => {
+                      const index = Number(key);
+                      const next = index < 0 ? courtyardStart(layout) : destinations[index];
+                      if (next) moveTo(next);
+                    }}>
+                    {layout.rooms.map((room, i) => <Dropdown.Item key={room.id} id={String(i)}
+                      textValue={locationName(i)} isDisabled={!destinations[i]}>
+                      <Label>{locationName(i)}</Label><Dropdown.ItemIndicator />
+                    </Dropdown.Item>)}
+                    <Dropdown.Item id="-1" textValue="Двор"><Label>Двор</Label><Dropdown.ItemIndicator /></Dropdown.Item>
+                  </Dropdown.Menu>
+                </Dropdown.Popover>
+              </Dropdown>
             </div>
             <div className="walkthrough-controls">
               <div className="walkthrough-directions" role="group" aria-label="Движение">
@@ -235,10 +281,7 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
                   </Button>
                 ))}
               </div>
-              <Button className="walkthrough-reset" variant="secondary" onPress={() => {
-                pose.current = { ...start, pitch: START_PITCH };
-                requestFrame.current();
-              }}>
+              <Button className="walkthrough-reset" variant="secondary" onPress={() => moveTo(start)}>
                 <RotateCcw size={16} aria-hidden="true" />
                 В начало
               </Button>
@@ -257,14 +300,14 @@ function WalkthroughViewport({ plan, layout, start }: { plan: Plan; layout: Walk
   );
 }
 
-function WalkthroughContent({ plan }: { plan: Plan }) {
-  const layout = useMemo(() => buildWalkthrough(plan), [plan]);
+function WalkthroughContent({ plan, selection }: { plan: Plan; selection: Selection }) {
+  const layout = useMemo(() => buildWalkthrough(plan, selection), [plan, selection]);
   if (!layout.start) return <p className="walkthrough-message">Добавьте стены или мебель, чтобы открыть 3D-прогулку.</p>;
   return <WalkthroughViewport plan={plan} layout={layout} start={layout.start} />;
 }
 
-export function WalkthroughDialog({ plan, isOpen, onOpenChange }: {
-  plan: Plan; isOpen: boolean; onOpenChange: (open: boolean) => void;
+export function WalkthroughDialog({ plan, selection, isOpen, onOpenChange, onStyleChange }: {
+  plan: Plan; selection: Selection; isOpen: boolean; onOpenChange: (open: boolean) => void; onStyleChange: (id: StyleId) => void;
 }) {
   return (
     <Modal isOpen={isOpen} onOpenChange={onOpenChange}>
@@ -280,12 +323,13 @@ export function WalkthroughDialog({ plan, isOpen, onOpenChange }: {
                 <Modal.Heading>3D-прогулка</Modal.Heading>
                 <span title={plan.name}>{plan.name}</span>
               </div>
+              <WalkthroughStyles plan={plan} onApply={onStyleChange} />
               <Button className="walkthrough-close" variant="secondary" slot="close" aria-label="Вернуться к плану">
                 <X size={18} aria-hidden="true" />
                 <span>К плану</span>
               </Button>
             </Modal.Header>
-            {isOpen && <WalkthroughContent key={plan.id} plan={plan} />}
+            {isOpen && <WalkthroughContent key={plan.id} plan={plan} selection={selection} />}
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>

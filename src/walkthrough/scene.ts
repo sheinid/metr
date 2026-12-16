@@ -1,12 +1,22 @@
 import {
-  ACESFilmicToneMapping, BackSide, BoxGeometry, CanvasTexture, Color, CylinderGeometry, DirectionalLight, Fog,
-  HemisphereLight, InstancedMesh, Mesh, MeshStandardMaterial, Object3D, PCFShadowMap, PerspectiveCamera, PlaneGeometry,
-  RepeatWrapping, Scene, Shape, ShapeGeometry, SphereGeometry, SRGBColorSpace, Vector2, WebGLRenderer,
+  ACESFilmicToneMapping, BackSide, BoxGeometry, Color, CylinderGeometry, Float32BufferAttribute, DirectionalLight, Group, HemisphereLight,
+  InstancedMesh, Mesh, MeshStandardMaterial, Object3D, PCFShadowMap, PerspectiveCamera, Scene, Shape, ShapeGeometry,
+  SphereGeometry, Vector2, WebGLRenderer,
 } from 'three';
-import type { ColorRepresentation, Matrix4 } from 'three';
+import type { CanvasTexture, Matrix4 } from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Point } from '../geometry';
-import type { Furniture, Plan } from '../model';
+import type { Plan } from '../model';
+import { floorStyle, furnitureColor, furnitureStyle, wallStyle } from '../interior';
+import type { StyleId } from '../interior';
 import type { WalkthroughGeometry } from './geometry';
+import { addExterior } from './exterior';
+import { floorTexture } from './finishes';
+import { furnish } from './furniture';
+import type { AddSolid, BatchKind } from './furniture';
+import { floorOcclusion, grainTexture, wallSurfaces } from './materials';
+import type { Resources } from './materials';
+import { decorate } from './decor';
 
 const SCALE = 0.01;
 const WALL_HEIGHT = 270;
@@ -15,164 +25,133 @@ const WINDOW_SILL = 87;
 const WINDOW_TOP = 220;
 const EYE_HEIGHT = 1.6;
 
-const plaster = '#e9e3d8';
-const trim = '#c9baaa';
-const wood = '#8d6a53';
-const linen = '#f9f4e9';
-const porcelain = '#f5f7f4';
-
-type BatchKind = 'box' | 'cylinder' | 'sphere' | 'finish';
-type AddSolid = (x: number, bottom: number, z: number, width: number, height: number, depth: number,
-                 color: ColorRepresentation, kind?: BatchKind) => void;
-
-function furnish(item: Furniture, add: AddSolid) {
-  const { width: w, depth: d, color } = item;
-  const slab = (bottom: number, height: number, width = w, depth = d, shade: ColorRepresentation = color) =>
-    add(0, bottom, 0, width, height, depth, shade);
-  switch (item.kind) {
-    case 'sofa':
-    case 'chair': {
-      const arm = Math.min(18, w * 0.14);
-      const back = Math.min(20, d * 0.22);
-      slab(5, 28);
-      add(0, 25, -d / 2 + back / 2, w, 62, back, color);
-      for (const side of [-1, 1]) {
-        add(side * (w - arm) / 2, 30, back / 2, arm, 32, d - back, color);
-      }
-      const cushionWidth = w - arm * 2;
-      const cushions = item.kind === 'sofa' ? Math.min(3, Math.max(2, Math.round(w / 75))) : 1;
-      const cushionColor = new Color(color).lerp(new Color(linen), 0.18);
-      for (let i = 0; i < cushions; i++) {
-        const width = cushionWidth / cushions;
-        add(-cushionWidth / 2 + width * (i + 0.5), 33, back / 2, width * 0.98, 11, (d - back) * 0.99, cushionColor);
-      }
-      break;
+function buildApartment(plan: Plan, layout: WalkthroughGeometry, centerX: number, centerY: number, resources: Resources) {
+  const group = new Group();
+  const box = new BoxGeometry();
+  const geometries = {
+    box, timber: box, brass: box, finish: box,
+    rounded: new RoundedBoxGeometry(1, 1, 1, 2, .07),
+    fabric: new RoundedBoxGeometry(1, 1, 1, 2, .14),
+    cylinder: new CylinderGeometry(.5, .5, 1, 20),
+    sphere: new SphereGeometry(.5, 16, 12),
+  };
+  const timber = grainTexture('wood'), cloth = grainTexture('fabric');
+  if (timber) resources.push(timber);
+  if (cloth) resources.push(cloth);
+  // Затемнение швов и нижних кромок смягчает плоское рассеянное освещение.
+  for (const geometry of [geometries.fabric, geometries.rounded]) {
+    const { position, normal } = geometry.attributes;
+    const colors = [];
+    for (let i = 0; i < position.count; i++) {
+      const weight = Math.max(0, .5 - position.getY(i)) * .2 + Math.max(0, -normal.getY(i)) * .1;
+      colors.push(1 - weight, 1 - weight, 1 - weight);
     }
-    case 'bed':
-      slab(4, 25, w, d, wood);
-      slab(29, 21, w * 0.96, d * 0.96, linen);
-      add(0, 0, -d * 0.465, w, 98, d * 0.07, wood);
-      add(0, 50, d * 0.13, w * 0.96, 7, d * 0.68, color);
-      for (const side of [-1, 1]) add(side * w * 0.23, 48, -d * 0.29, w * 0.4, 14, d * 0.22, linen, 'sphere');
-      break;
-    case 'table':
-    case 'desk':
-    case 'dining': {
-      const top = item.kind === 'table' ? 45 : 75;
-      const leg = Math.min(w * 0.13, d * 0.16, 5);
-      slab(top - 4, 4);
-      for (const x of [-w * 0.41, w * 0.41]) {
-        for (const z of [-d * 0.4, d * 0.4]) add(x, 0, z, leg, top - 4, leg, wood);
-      }
-      break;
-    }
-    case 'wardrobe': {
-      const height = d < 42 ? 65 : 214;
-      const panels = Math.min(5, Math.max(1, Math.round(w / 60)));
-      slab(5, height - 5, w, d * 0.96);
-      for (let i = 0; i < panels; i++) {
-        const panel = w / panels;
-        const x = -w / 2 + panel * (i + 0.5);
-        add(x, 6, d * 0.49, panel * 0.98, height - 8, d * 0.02, color);
-        add(x + panel * 0.3, height * 0.48, d * 0.49, panel * 0.04, 13, d * 0.02, wood, 'finish');
-      }
-      break;
-    }
-    case 'shelf': {
-      const side = Math.min(3, w * 0.1);
-      for (const x of [-(w - side) / 2, (w - side) / 2]) add(x, 0, 0, side, 155, d, color);
-      for (const bottom of [6, 43, 80, 117, 152]) slab(bottom, 3);
-      break;
-    }
-    case 'kitchen': {
-      slab(5, 80);
-      slab(85, 5, w, d, linen);
-      const sink = Math.min(45, w * 0.3);
-      add(-w * 0.27, 90, 0, sink, 1, d * 0.64, '#889a99');
-      add(-w * 0.27, 91, -d * 0.23, sink * 0.12, 12, d * 0.12, '#aab4b1', 'cylinder');
-      if (w > 100) {
-        const stove = Math.min(52, w * 0.24);
-        add(w * 0.23, 90, 0, stove, 1, d * 0.75, '#3d4244');
-        for (const x of [-0.23, 0.23]) {
-          for (const z of [-0.19, 0.19]) add(w * 0.23 + stove * x, 91, d * z, stove * 0.28, 1, d * 0.24, '#666d6b', 'cylinder');
-        }
-      }
-      break;
-    }
-    case 'fridge':
-      slab(0, 176, w, d * 0.97);
-      add(0, 3, d * 0.485, w * 0.99, 111, d * 0.03, color);
-      add(0, 115, d * 0.485, w * 0.99, 59, d * 0.03, color);
-      add(w * 0.32, 96, d * 0.48, w * 0.05, 14, d * 0.04, '#717777', 'finish');
-      add(w * 0.32, 121, d * 0.48, w * 0.05, 14, d * 0.04, '#717777', 'finish');
-      break;
-    case 'bath':
-      slab(2, 43);
-      for (const side of [-1, 1]) {
-        add(side * w * 0.46, 45, 0, w * 0.08, 12, d, porcelain);
-        add(0, 45, side * d * 0.45, w * 0.84, 12, d * 0.1, porcelain);
-      }
-      slab(45, 2, w * 0.84, d * 0.8, porcelain);
-      break;
-    case 'sink':
-      slab(0, 79, w * 0.86, d * 0.85);
-      add(0, 79, 0, w, 9, d, porcelain, 'sphere');
-      add(0, 87, -d * 0.24, w * 0.09, 10, d * 0.13, '#889a99', 'cylinder');
-      break;
-    case 'toilet':
-      add(0, 0, d * 0.05, w * 0.62, 33, d * 0.56, color, 'cylinder');
-      add(0, 24, d * 0.12, w * 0.96, 20, d * 0.73, porcelain, 'sphere');
-      add(0, 20, -d * 0.36, w, 58, d * 0.28, porcelain);
-      break;
-    case 'plant':
-      add(0, 0, 0, w * 0.55, 33, d * 0.55, '#a47256', 'cylinder');
-      add(0, 26, 0, w * 0.1, 55, d * 0.1, wood, 'cylinder');
-      for (let i = 0; i < 6; i++) {
-        const angle = i * Math.PI / 3;
-        add(Math.cos(angle) * w * 0.22, 52 + i * 5, Math.sin(angle) * d * 0.22, w * 0.52, 26, d * 0.52,
-          i % 2 ? color : '#688268', 'sphere');
-      }
-      break;
-    case 'lamp':
-      add(0, 0, 0, w * 0.73, 4, d * 0.73, wood, 'cylinder');
-      add(0, 4, 0, w * 0.09, 132, d * 0.09, wood, 'cylinder');
-      add(0, 131, 0, w, 26, d, color, 'cylinder');
-      break;
+    geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
   }
-}
-
-function floorTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 256;
-  const context = canvas.getContext('2d');
-  if (!context) return null;
-
-  const shades = ['#d4b28e', '#e3c6a5', '#dabb97', '#dfc09d', '#d9b791'];
-  for (let row = 0; row < 8; row++) {
-    for (let board = -1; board < 2; board++) {
-      const x = board * 128 + (row * 47) % 128;
-      const y = row * 32;
-      context.fillStyle = shades[(row * 2 + board + 1) % shades.length];
-      context.fillRect(x, y, 128, 32);
-      context.fillStyle = '#81614036';
-      context.fillRect(x, y, 128, 1);
-      context.fillRect(x, y, 1, 32);
-    }
-    for (let grain = 1; grain <= 5; grain++) {
-      context.strokeStyle = grain % 2 ? '#f6dfbd33' : '#9a795124';
-      const y = row * 32 + grain * 5;
-      context.beginPath();
-      context.moveTo(0, y);
-      context.bezierCurveTo(72, y + grain, 156, y - grain, 256, y);
-      context.stroke();
-    }
+  const solid = new MeshStandardMaterial({ roughness: .8 });
+  const materials = {
+    box: solid, rounded: new MeshStandardMaterial({ vertexColors: true, roughness: .76 }), cylinder: solid, sphere: solid,
+    finish: new MeshStandardMaterial({ roughness: .7, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+    timber: new MeshStandardMaterial({ map: timber, roughness: .62 }),
+    fabric: new MeshStandardMaterial({ map: cloth, vertexColors: true, roughness: .99 }),
+    brass: new MeshStandardMaterial({ metalness: .38, roughness: .4 }),
+  };
+  const glass = new MeshStandardMaterial({ color: '#badbe4', transparent: true, opacity: .09, roughness: .15, depthWrite: false });
+  resources.push(...new Set(Object.values(geometries)), ...new Set(Object.values(materials)), glass);
+  const instances = new Map<BatchKind, { matrix: Matrix4; color: Color }[]>();
+  const assembly = new Object3D();
+  const part = new Object3D();
+  function place(p: Point, angle: number) {
+    assembly.position.set((p.x - centerX) * SCALE, 0, (p.y - centerY) * SCALE);
+    assembly.rotation.y = -angle;
+    assembly.updateMatrix();
   }
-  const texture = new CanvasTexture(canvas);
-  texture.wrapS = texture.wrapT = RepeatWrapping;
-  texture.repeat.set(0.55, 0.78);
-  texture.colorSpace = SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
+  const add: AddSolid = (x, bottom, z, w, h, d, color, kind = 'box', ry = 0, rx = 0, rz = 0) => {
+    part.position.set(x * SCALE, (bottom + h / 2) * SCALE, z * SCALE);
+    part.scale.set(w * SCALE, h * SCALE, d * SCALE);
+    part.rotation.set(rx, ry, rz, 'YXZ');
+    part.updateMatrix();
+    const batch = instances.get(kind) ?? [];
+    batch.push({ matrix: assembly.matrix.clone().multiply(part.matrix), color: new Color(color) });
+    instances.set(kind, batch);
+  };
+
+  const surfaces = wallSurfaces(group, resources, centerX, centerY);
+  const walls = new Map(plan.walls.map(wall => [wall.id, wall]));
+  for (const span of layout.wallSpans) {
+    place(span, span.angle);
+    const { width: w, depth: d } = span;
+    const style = wallStyle(plan, walls.get(span.wallId));
+    const frameColor = style.id === 'loft' ? style.metal : style.id === 'deco' ? style.trim : style.wood;
+    if (span.kind !== 'door') add(0, 0, 0, w, 8, d + 2.4, style.trim);
+    if (span.kind === 'wall') {
+      surfaces.add(span, style, 0, WALL_HEIGHT);
+    } else if (span.kind === 'door') {
+      surfaces.add(span, style, DOOR_HEIGHT, WALL_HEIGHT - DOOR_HEIGHT);
+      const frame = Math.min(w / 4, 4);
+      add(0, DOOR_HEIGHT, 0, w + frame * 2, frame, d + 2.5, frameColor, 'finish');
+      for (const side of [-1, 1]) add(side * (w + frame) / 2, 0, 0, frame, DOOR_HEIGHT, d + 2.5, frameColor, 'finish');
+    } else {
+      const h = WINDOW_TOP - WINDOW_SILL;
+      const frame = Math.min(w / 4, 4);
+      const sash = style.id === 'loft' ? style.metal : style.linen;
+      surfaces.add(span, style, 0, WINDOW_SILL);
+      surfaces.add(span, style, WINDOW_TOP, WALL_HEIGHT - WINDOW_TOP);
+      add(0, WINDOW_SILL, 0, w, 3, d + 8, style.stone, 'finish');
+      add(0, WINDOW_TOP - 3, 0, w, 3, d, sash);
+      for (const x of [-(w - frame) / 2, 0, (w - frame) / 2]) add(x, WINDOW_SILL + 3, 0, frame, h - 6, Math.min(6, d), sash);
+      if (style.id === 'loft') add(0, WINDOW_SILL + h * .65, 0, w, 3, Math.min(6, d), sash);
+      const pane = new Mesh(box, glass);
+      pane.position.set(assembly.position.x, (WINDOW_SILL + h / 2) * SCALE, assembly.position.z);
+      pane.scale.set(w * SCALE, (h - 6) * SCALE, .012);
+      pane.rotation.y = assembly.rotation.y;
+      group.add(pane);
+    }
+    if (style.id === 'deco') add(0, 262, 0, w, 6, d + 3, style.trim, 'finish');
+  }
+  surfaces.finish();
+  for (const item of plan.furniture) {
+    const style = furnitureStyle(plan, item);
+    place(item, item.rotation * Math.PI / 180);
+    furnish({ ...item, color: furnitureColor(style, item) }, add, style);
+  }
+  const shadow = layout.rooms.length ? floorOcclusion(layout) : null;
+  if (shadow) { shadow.channel = 1; resources.push(shadow); }
+  decorate(plan, layout, group, centerX, centerY, place, add, resources, shadow);
+  for (const [kind, batch] of instances) {
+    const mesh = new InstancedMesh(geometries[kind], materials[kind], batch.length);
+    batch.forEach(({ matrix, color }, i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, color); });
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+    resources.push(mesh);
+  }
+
+  const textures = new Map<StyleId, CanvasTexture | null>();
+  const ceiling = new MeshStandardMaterial({ color: '#faf7f0', roughness: 1, side: BackSide });
+  resources.push(ceiling);
+  for (const room of layout.rooms) {
+    const style = floorStyle(plan, room.label);
+    if (!textures.has(style.id)) {
+      const texture = floorTexture(style);
+      textures.set(style.id, texture);
+      if (texture) resources.push(texture);
+    }
+    const polygon = new Shape(room.vertices.map(p => new Vector2((p.x - centerX) * SCALE, (centerY - p.y) * SCALE)));
+    const surface = new ShapeGeometry(polygon);
+    surface.setAttribute('uv1', surface.getAttribute('uv'));
+    const tint = style.id === 'original' ? room.label?.color : room.label?.styleColor;
+    const color = tint ? new Color(tint).lerp(new Color('#fff9ec'), .18) : new Color('#ffffff');
+    const floor = new MeshStandardMaterial({ color, map: textures.get(style.id) ?? null, aoMap: shadow, roughness: .9 });
+    const deck = new Mesh(surface, floor);
+    deck.rotation.x = -Math.PI / 2;
+    deck.receiveShadow = true;
+    const lid = new Mesh(surface, ceiling);
+    lid.rotation.x = -Math.PI / 2;
+    lid.position.y = WALL_HEIGHT * SCALE;
+    group.add(deck, lid);
+    resources.push(surface, floor);
+  }
+  return group;
 }
 
 export function createWalkthroughScene(plan: Plan, layout: WalkthroughGeometry) {
@@ -181,139 +160,65 @@ export function createWalkthroughScene(plan: Plan, layout: WalkthroughGeometry) 
   const context = canvas.getContext('webgl2', { antialias: true, alpha: false });
   if (!context) return null;
   const renderer = new WebGLRenderer({ canvas, context });
-  const pixelRatioLimit = window.matchMedia('(pointer: coarse)').matches ? 1.25 : 1.6;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioLimit));
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.25 : 1.6));
   renderer.toneMapping = ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.23;
+  renderer.toneMappingExposure = 1.2;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
 
   const { minX, minY, maxX, maxY } = layout.bounds;
-  const width = (maxX - minX) * SCALE;
-  const depth = (maxY - minY) * SCALE;
+  const width = (maxX - minX) * SCALE, depth = (maxY - minY) * SCALE;
   const extent = Math.max(width, depth);
-  const centerX = (minX + maxX) / 2;
-  const centerY = (minY + maxY) / 2;
+  const centerX = (minX + maxX) / 2, centerY = (minY + maxY) / 2;
   const scene = new Scene();
-  const sky = new Color('#dbe8ed');
-  scene.background = sky;
-  scene.fog = new Fog(sky, Math.max(11, extent * 0.9), Math.max(27, extent * 1.8));
-
-  const camera = new PerspectiveCamera(65, 1, 0.035, Math.max(35, extent * 3));
-  scene.add(new HemisphereLight('#fff8e9', '#b0b4b1', 2.0));
-  const sun = new DirectionalLight('#fff1db', 2.1);
-  sun.position.set(-extent * 0.5, 5 + extent * 0.65, -extent * 0.43);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  const shadowSize = Math.max(5, extent * 0.75);
-  Object.assign(sun.shadow.camera, { left: -shadowSize, right: shadowSize, top: shadowSize, bottom: -shadowSize, far: extent * 2 + 10 });
-  sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.normalBias = 0.012;
-  scene.add(sun);
-
-  const geometries = {
-    box: new BoxGeometry(),
-    cylinder: new CylinderGeometry(0.5, 0.5, 1, 20),
-    sphere: new SphereGeometry(0.5, 16, 12),
-  };
-  const resources: { dispose: () => void }[] = [sun.shadow, ...Object.values(geometries)];
-  const solids = new MeshStandardMaterial({ roughness: 0.82 });
-  // Отделка совпадает с плоскостями стен и фасадов. Смещаем только её глубину при отрисовке.
-  const finishMaterial = new MeshStandardMaterial({
-    roughness: 0.82, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
-  });
-  const glass = new MeshStandardMaterial({ color: '#b8d5e0', transparent: true, opacity: 0.27, roughness: 0.2, depthWrite: false });
-  const instances: Record<BatchKind, { matrix: Matrix4; color: Color }[]> = { box: [], cylinder: [], sphere: [], finish: [] };
-  const assembly = new Object3D();
-  const part = new Object3D();
-  const place = (p: Point, angle: number) => {
-    assembly.position.set((p.x - centerX) * SCALE, 0, (p.y - centerY) * SCALE);
-    assembly.rotation.y = -angle;
-    assembly.updateMatrix();
-  };
-  const add: AddSolid = (x, bottom, z, w, h, d, color, kind = 'box') => {
-    part.position.set(x * SCALE, (bottom + h / 2) * SCALE, z * SCALE);
-    part.scale.set(w * SCALE, h * SCALE, d * SCALE);
-    part.updateMatrix();
-    instances[kind].push({ matrix: assembly.matrix.clone().multiply(part.matrix), color: new Color(color) });
-  };
-  resources.push(solids, finishMaterial, glass);
-
-  for (const span of layout.wallSpans) {
-    place(span, span.angle);
-    const { width: w, depth: d } = span;
-    if (span.kind === 'wall') {
-      add(0, 0, 0, w, WALL_HEIGHT, d, plaster);
-      add(0, 0, 0, w, 7, d + 2.4, trim);
-    } else if (span.kind === 'door') {
-      add(0, DOOR_HEIGHT, 0, w, WALL_HEIGHT - DOOR_HEIGHT, d, plaster);
-      const frame = Math.min(w / 4, 4);
-      add(0, DOOR_HEIGHT, 0, w + frame * 2, frame, d + 2.5, wood, 'finish');
-      for (const side of [-1, 1]) add(side * (w + frame) / 2, 0, 0, frame, DOOR_HEIGHT, d + 2.5, wood, 'finish');
-    } else {
-      const h = WINDOW_TOP - WINDOW_SILL;
-      const frame = Math.min(w / 4, 4);
-      add(0, 0, 0, w, WINDOW_SILL, d, plaster);
-      add(0, 0, 0, w, 7, d + 2.4, trim);
-      add(0, WINDOW_TOP, 0, w, WALL_HEIGHT - WINDOW_TOP, d, plaster);
-      add(0, WINDOW_SILL, 0, w, 3, d + 5, linen);
-      add(0, WINDOW_TOP - 3, 0, w, 3, d, linen);
-      for (const x of [-(w - frame) / 2, 0, (w - frame) / 2]) add(x, WINDOW_SILL + 3, 0, frame, h - 6, Math.min(6, d), linen);
-      const pane = new Mesh(geometries.box, glass);
-      pane.position.set(assembly.position.x, (WINDOW_SILL + h / 2) * SCALE, assembly.position.z);
-      pane.scale.set(w * SCALE, (h - 6) * SCALE, 0.012);
-      pane.rotation.y = assembly.rotation.y;
-      scene.add(pane);
-    }
+  const resources: Resources = [];
+  const finishes: Resources = [];
+  const retired: Resources = [];
+  let apartment: Group | undefined;
+  const camera = new PerspectiveCamera(65, 1, .035, 100);
+  function updateInterior(nextPlan: Plan, nextLayout: WalkthroughGeometry) {
+    if (apartment) scene.remove(apartment);
+    // Освобождаем старые материалы после кадра, чтобы Three.js переиспользовал программы шейдеров.
+    retired.push(...finishes.splice(0));
+    apartment = buildApartment(nextPlan, nextLayout, centerX, centerY, finishes);
+    scene.add(apartment);
+    renderer.shadowMap.needsUpdate = true;
   }
-  for (const item of plan.furniture) {
-    place(item, item.rotation * Math.PI / 180);
-    furnish(item, add);
+  function dispose() {
+    for (const resource of [...finishes, ...resources, ...retired]) resource.dispose();
+    renderer.dispose();
+    if (!renderer.getContext().isContextLost()) renderer.forceContextLoss();
+    canvas.remove();
   }
-  for (const kind of Object.keys(instances) as BatchKind[]) {
-    const batch = instances[kind];
-    if (!batch.length) continue;
-    const geometry = kind === 'finish' ? geometries.box : geometries[kind];
-    const material = kind === 'finish' ? finishMaterial : solids;
-    const mesh = new InstancedMesh(geometry, material, batch.length);
-    batch.forEach(({ matrix, color }, i) => { mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, color); });
-    mesh.castShadow = mesh.receiveShadow = true;
-    scene.add(mesh);
-    resources.push(mesh);
+  try {
+    camera.far = addExterior(scene, width, depth, resources);
+    camera.updateProjectionMatrix();
+    scene.add(new HemisphereLight('#fff8eb', '#dfd9cf', 1.9));
+    const fill = new DirectionalLight('#dfecff', .62);
+    fill.position.set(4, 3, 6);
+    scene.add(fill);
+    const sun = new DirectionalLight('#fff0d6', 2.15);
+    sun.position.set(-extent * .38, 4 + extent * .53, -extent * .58);
+    sun.castShadow = true;
+    const mapSize = coarse ? 1024 : 2048;
+    sun.shadow.mapSize.set(mapSize, mapSize);
+    const size = Math.max(5, extent * .74);
+    Object.assign(sun.shadow.camera, { left: -size, right: size, top: size, bottom: -size, far: extent * 2 + 10 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.normalBias = .012;
+    sun.shadow.radius = 3;
+    scene.add(sun);
+    resources.push(sun.shadow);
+    updateInterior(plan, layout);
+  } catch (error) {
+    dispose();
+    throw error;
   }
 
-  const groundGeometry = new PlaneGeometry(width + 20, depth + 20);
-  const groundMaterial = new MeshStandardMaterial({ color: '#c4c3b9', roughness: 1 });
-  const ground = new Mesh(groundGeometry, groundMaterial);
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.024;
-  ground.receiveShadow = true;
-  scene.add(ground);
-  resources.push(groundGeometry, groundMaterial);
-
-  const texture = floorTexture();
-  const ceiling = new MeshStandardMaterial({ color: '#eee9df', roughness: 1, side: BackSide });
-  resources.push(ceiling);
-  if (texture) resources.push(texture);
-  for (const room of layout.rooms) {
-    const polygon = new Shape(room.vertices.map(p => new Vector2((p.x - centerX) * SCALE, (centerY - p.y) * SCALE)));
-    const surface = new ShapeGeometry(polygon);
-    const finish = new Color(room.label?.color ?? '#eee5d9').lerp(new Color('#fff9ec'), 0.36);
-    const floor = new MeshStandardMaterial({ color: finish, map: texture, roughness: 0.92 });
-    const deck = new Mesh(surface, floor);
-    deck.rotation.x = -Math.PI / 2;
-    deck.receiveShadow = true;
-    const lid = new Mesh(surface, ceiling);
-    lid.rotation.x = -Math.PI / 2;
-    lid.position.y = WALL_HEIGHT * SCALE;
-    scene.add(deck, lid);
-    resources.push(surface, floor);
-  }
-
-  renderer.shadowMap.needsUpdate = true;
   return {
-    canvas,
+    canvas, updateInterior, dispose,
     resize(w: number, h: number) {
       camera.fov = w < h ? 76 : 65;
       camera.aspect = w / h;
@@ -326,12 +231,7 @@ export function createWalkthroughScene(plan: Plan, layout: WalkthroughGeometry) 
       camera.lookAt(camera.position.x + Math.cos(angle) * reach, EYE_HEIGHT + Math.sin(pitch),
         camera.position.z + Math.sin(angle) * reach);
       renderer.render(scene, camera);
-    },
-    dispose() {
-      renderer.dispose();
-      if (!context.isContextLost()) renderer.forceContextLoss();
-      for (const resource of resources) resource.dispose();
-      canvas.remove();
+      for (const resource of retired.splice(0)) resource.dispose();
     },
   };
 }

@@ -1,15 +1,16 @@
 import type { Passage, PassageEdge } from './passages.ts';
+import type { Interior, StyleId } from './interior.ts';
 import type { Improvement } from './planner/types.ts';
 import { distance, intersection, polygonArea, polygonInteriorPoint, projectPoint, samePoint, uid, clamp, pointInPolygon } from './geometry.ts';
 import type { Point } from './geometry.ts';
 
-export interface Wall { id: string; a: string; b: string; thickness: number }
+export interface Wall { id: string; a: string; b: string; thickness: number; style?: StyleId }
 export interface Opening { id: string; wallId: string; kind: 'door' | 'window'; t: number; width: number; swing: 1 | -1 }
 export type FurnitureKind = 'sofa' | 'bed' | 'table' | 'dining' | 'chair' | 'wardrobe' | 'kitchen' | 'fridge' | 'bath' | 'toilet' | 'sink' | 'plant' | 'desk' | 'shelf' | 'lamp';
-export interface Furniture { id: string; kind: FurnitureKind; name: string; x: number; y: number; width: number; depth: number; rotation: number; color: string; url: string }
-export interface RoomLabel { id: string; x: number; y: number; name: string; color: string }
+export interface Furniture { id: string; kind: FurnitureKind; name: string; x: number; y: number; width: number; depth: number; rotation: number; color: string; url: string; style?: StyleId; styleColor?: string }
+export interface RoomLabel { id: string; x: number; y: number; name: string; color: string; style?: StyleId; styleColor?: string }
 export interface Background { src: string; x: number; y: number; width: number; height: number; opacity: number }
-export interface Plan { id: string; name: string; nodes: Record<string, Point>; walls: Wall[]; openings: Opening[]; furniture: Furniture[]; labels: RoomLabel[]; background?: Background; improvement?: Improvement; passage?: Passage }
+export interface Plan { id: string; name: string; nodes: Record<string, Point>; walls: Wall[]; openings: Opening[]; furniture: Furniture[]; labels: RoomLabel[]; interior?: Interior; background?: Background; improvement?: Improvement; passage?: Passage }
 export interface Project { version: 1; name: string; activeId: string; variants: Plan[] }
 export interface Room { id: string; vertices: Point[]; nodeIds: string[]; area: number; center: Point; label?: RoomLabel }
 export type Selection = { kind: 'wall' | 'opening' | 'furniture' | 'room'; id: string } | null;
@@ -232,20 +233,22 @@ export function demoProject(): Project {
     { id: 'o9', wallId: 'w6', kind: 'door', t: 0.5, width: 90, swing: 1 },
   ];
   const item = (kind: FurnitureKind, x: number, y: number, overrides: Partial<Furniture> = {}) => ({ ...newFurniture(kind, { x, y }), ...overrides });
-  const plan: Plan = { id: uid(), name: 'Основной', nodes, walls, openings, labels: [
+  const plan: Plan = { id: uid(), name: 'Основной', nodes, walls, openings,
+    interior: { furniture: 'scandi', walls: 'scandi', floor: 'scandi' }, labels: [
     { id: 'living', x: 270, y: 395, name: 'Гостиная', color: '#f2eee5' },
-    { id: 'bedroom', x: 720, y: 92, name: 'Спальня', color: '#eaf0ec' },
-    { id: 'kitchen', x: 165, y: 550, name: 'Кухня', color: '#f4ede3' },
-    { id: 'bathroom', x: 770, y: 555, name: 'Ванная', color: '#e9eff1' },
+    { id: 'bedroom', x: 750, y: 285, name: 'Спальня', color: '#eaf0ec' },
+    { id: 'kitchen', x: 110, y: 540, name: 'Кухня', color: '#f4ede3' },
+    { id: 'bathroom', x: 794, y: 555, name: 'Ванная', color: '#e9eff1' },
     { id: 'hall', x: 630, y: 550, name: 'Прихожая', color: '#f0eee9' },
   ], furniture: [
     item('sofa', 200, 145), item('table', 200, 275), item('wardrobe', 490, 180, { width: 180, depth: 35, rotation: 90, name: 'Тумба под ТВ' }),
-    item('plant', 65, 65), item('chair', 390, 300, { rotation: -25 }),
-    item('bed', 720, 208), item('wardrobe', 720, 35, { width: 220 }),
-    item('table', 610, 145, { width: 40, depth: 40, name: 'Тумбочка' }),
-    item('kitchen', 240, 660, { width: 350 }), item('fridge', 65, 535), item('dining', 320, 565),
+    item('plant', 65, 65), item('chair', 374, 290, { rotation: 115 }),
+    item('bed', 755, 130), item('wardrobe', 580, 132, { width: 206, rotation: -90 }),
+    item('table', 856, 60, { width: 40, depth: 40, name: 'Тумбочка' }),
+    item('kitchen', 265, 660, { width: 360, rotation: 180 }), item('fridge', 491, 655, { rotation: 180 }), item('dining', 264, 524),
     item('bath', 850, 560, { width: 65, depth: 155 }), item('toilet', 760, 630, { rotation: 0 }),
-    item('sink', 765, 475, { width: 65, depth: 40 }),
+    item('sink', 765, 479, { width: 65, depth: 40 }),
+    item('lamp', 44, 125), item('shelf', 143, 418, { width: 145, rotation: 180 }),
   ] };
   return { version: 1, name: 'Квартира на двоих', activeId: plan.id, variants: [plan] };
 }

@@ -8,6 +8,8 @@ import { clamp, distance, furnitureBounds, meters, projectPoint, round, squareMe
 import { measurePassage, pickPassageEdge } from '../passages';
 import type { PassageEdge, PassageResult } from '../passages';
 import { useArea } from '../planner/validation';
+import { furnitureStyle, wallStyle } from '../interior';
+import { FloorPatterns, RoomSurface } from './PlanFinishes';
 import { FurnitureGlyph } from './FurnitureGlyph';
 import { IconButton } from './EditorControls';
 
@@ -95,11 +97,12 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
   const fit = () => {
     const rect = containerRef.current?.getBoundingClientRect(); if (!rect) return;
     const b = planBounds(planRef.current), width = Math.max(200, b.maxX - b.minX), height = Math.max(200, b.maxY - b.minY);
-    const horizontalPadding = rect.width < 520 ? 140 : 170;
+    const compact = rect.width < 520;
+    const horizontalPadding = compact ? 84 : 170;
     const topPadding = Math.min(128, rect.height * .35), bottomPadding = Math.min(72, rect.height * .2);
     const availableHeight = rect.height - topPadding - bottomPadding;
     const zoom = clamp(Math.min((rect.width - horizontalPadding) / width, availableHeight / height), .08, 1.4);
-    setView({ zoom, x: (rect.width - width * zoom) / 2 - b.minX * zoom, y: topPadding + (availableHeight - height * zoom) / 2 - b.minY * zoom });
+    setView({ zoom, x: (rect.width - width * zoom) / 2 + (compact ? 16 : 0) - b.minX * zoom, y: topPadding + (availableHeight - height * zoom) / 2 - b.minY * zoom });
   };
   useEffect(() => {
     const observer = new ResizeObserver(entries => { const { width, height } = entries[0].contentRect; setSize({ width, height }); fit(); });
@@ -170,14 +173,12 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
     const clone = svgRef.current!.cloneNode(true) as SVGSVGElement, b = planBounds(planRef.current), padding = Math.max(100, 80 / view.zoom);
     clone.querySelectorAll('[data-editor-only]').forEach(el => el.remove());
     clone.querySelector('[data-world]')?.removeAttribute('transform');
-    const roomColors = new Map(findRooms(planRef.current).map(room => [room.id, room.label?.color ?? '#efeee8']));
-    clone.querySelectorAll('[data-kind="room"]').forEach(room => room.setAttribute('fill', roomColors.get(room.getAttribute('data-id') ?? '') ?? '#efeee8'));
-    clone.querySelectorAll('[data-room-name]').forEach(text => { text.setAttribute('font-size', '22'); text.setAttribute('y', '-4'); });
+    clone.querySelectorAll('[data-room-name]').forEach(text => { text.removeAttribute('textLength'); text.removeAttribute('lengthAdjust'); text.setAttribute('font-size', '22'); text.setAttribute('y', '-4'); });
+    clone.querySelectorAll('[data-room-label]').forEach(label => label.setAttribute('stroke-width', '3'));
     clone.querySelectorAll('[data-room-area]').forEach(text => { text.removeAttribute('display'); text.setAttribute('font-size', '18'); text.setAttribute('y', '23'); });
     const width = Math.ceil(b.maxX - b.minX + padding * 2), height = Math.ceil(b.maxY - b.minY + padding * 2);
     clone.setAttribute('viewBox', `${b.minX - padding} ${b.minY - padding} ${width} ${height}`); clone.setAttribute('width', String(width)); clone.setAttribute('height', String(height)); clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clone.removeAttribute('class'); clone.style.background = '#fafafa'; clone.style.fontFamily = 'system-ui, sans-serif';
-    clone.querySelectorAll('[data-kind="wall"] > line').forEach(line => line.setAttribute('stroke', '#464a43'));
     clone.querySelectorAll('[data-kind="opening"]').forEach(group => { const opening = planRef.current.openings.find(o => o.id === group.getAttribute('data-id')); group.querySelectorAll('[stroke="var(--accent)"]').forEach(el => el.setAttribute('stroke', opening?.kind === 'window' ? '#71878b' : '#7b7c72')); });
     const backdrop = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
     backdrop.setAttribute('x', String(b.minX - padding)); backdrop.setAttribute('y', String(b.minY - padding)); backdrop.setAttribute('width', String(width)); backdrop.setAttribute('height', String(height)); backdrop.setAttribute('fill', '#fafafa'); clone.insertBefore(backdrop, clone.firstChild);
@@ -325,25 +326,56 @@ export const PlanCanvas = forwardRef<CanvasHandle, Props>(function PlanCanvas(pr
       const kind = e.dataTransfer.getData('metr/furniture');
       if (CATALOG.some(item => item.kind === kind)) { e.preventDefault(); dropFurniture(kind as FurnitureKind, e); }
     }}>
-      <defs><pattern id="metr-grid" width={50} height={50} patternUnits="userSpaceOnUse"><circle cx={0} cy={0} r={.8 / view.zoom} fill="#b6b9ad"/>{view.zoom > .9 && <path d="M10 0v1M20 0v1M30 0v1M40 0v1M0 10h1M0 20h1M0 30h1M0 40h1" stroke="#d7d9d0" strokeWidth={.7}/>}</pattern></defs>
+      <defs><FloorPatterns plan={plan}/><pattern data-editor-only="true" id="metr-grid" width={50} height={50} patternUnits="userSpaceOnUse"><circle cx={0} cy={0} r={.8 / view.zoom} fill="#b6b9ad"/>{view.zoom > .9 && <path d="M10 0v1M20 0v1M30 0v1M40 0v1M0 10h1M0 20h1M0 30h1M0 40h1" stroke="#d7d9d0" strokeWidth={.7}/>}</pattern></defs>
       <g data-world="true" transform={`translate(${view.x} ${view.y}) scale(${view.zoom})`}>
         {grid && <rect data-editor-only="true" x={-100000} y={-100000} width={200000} height={200000} fill="url(#metr-grid)" pointerEvents="none"/>}
         {plan.background && <image href={plan.background.src} x={plan.background.x} y={plan.background.y} width={plan.background.width} height={plan.background.height} opacity={plan.background.opacity} pointerEvents="none"/>}
-        {rooms.map(room => <polygon key={room.id} data-kind="room" data-id={room.id} points={room.vertices.map(p => `${p.x},${p.y}`).join(' ')} fill={selection?.id === room.id ? 'var(--accent-soft)' : room.label?.color ?? '#efeee8'} fillOpacity={plan.background ? .45 : 1} stroke="none"/>)}
+        {rooms.map(room => <RoomSurface key={room.id} plan={plan} room={room} selected={selection?.id === room.id} />)}
         {ghost && <g data-editor-only="true" opacity={.38} pointerEvents="none">{ghost.walls.map(w => <line key={w.id} x1={ghost.nodes[w.a].x} y1={ghost.nodes[w.a].y} x2={ghost.nodes[w.b].x} y2={ghost.nodes[w.b].y} stroke="#9b78ab" strokeWidth={w.thickness} strokeDasharray="10 6"/>)}{ghost.furniture.map(f => <g key={f.id} transform={`translate(${f.x} ${f.y}) rotate(${f.rotation})`}><rect x={-f.width / 2} y={-f.depth / 2} width={f.width} height={f.depth} rx={5} fill="#c8a6db" stroke="#79508e" strokeWidth={2} strokeDasharray="6 4"/></g>)}</g>}
         {plan.furniture.map(f => <g key={f.id} data-kind="furniture" data-id={f.id} transform={`translate(${f.x} ${f.y}) rotate(${f.rotation})`} style={{ cursor: tool === 'select' ? 'move' : undefined }}>
           <rect x={-f.width / 2 - furnitureHitPadding} y={-f.depth / 2 - furnitureHitPadding} width={f.width + 2 * furnitureHitPadding} height={f.depth + 2 * furnitureHitPadding} fill="transparent"/>
-          <FurnitureGlyph item={f}/>
+          <FurnitureGlyph item={f} style={furnitureStyle(plan, f)}/>
         </g>)}
-        {plan.walls.map(w => <g key={w.id} data-kind="wall" data-id={w.id} style={{ cursor: tool === 'select' ? 'move' : undefined }}><line x1={plan.nodes[w.a].x} y1={plan.nodes[w.a].y} x2={plan.nodes[w.b].x} y2={plan.nodes[w.b].y} stroke={selection?.id === w.id ? 'var(--accent)' : '#464a43'} strokeWidth={w.thickness} strokeLinecap="square"/><line data-editor-only="true" x1={plan.nodes[w.a].x} y1={plan.nodes[w.a].y} x2={plan.nodes[w.b].x} y2={plan.nodes[w.b].y} stroke="transparent" strokeWidth={Math.max(w.thickness, 14 / view.zoom)} pointerEvents={passageMode ? 'none' : undefined}/></g>)}
+        {plan.walls.map(w => {
+          const a = plan.nodes[w.a], b = plan.nodes[w.b];
+          const line = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
+          return <g key={w.id} data-kind="wall" data-id={w.id} stroke={wallStyle(plan, w).planWall}
+            style={{ cursor: tool === 'select' ? 'move' : undefined }}>
+            {selection?.kind === 'wall' && selection.id === w.id && <line {...line} data-editor-only="true"
+              stroke="var(--accent)" strokeWidth={w.thickness + 4 / view.zoom} strokeLinecap="square" />}
+            <line {...line} strokeWidth={w.thickness} strokeLinecap="square" />
+            <line data-editor-only="true" {...line} stroke="transparent" strokeWidth={Math.max(w.thickness, 14 / view.zoom)}
+              pointerEvents={passageMode ? 'none' : undefined} />
+          </g>;
+        })}
         {plan.openings.map(o => <OpeningShape key={o.id} opening={o} plan={plan} selected={selection?.id === o.id} zoom={view.zoom} passageMode={passageMode} showSwing={swingDoor?.id === o.id}/>)}
         {wardrobeZones.map(({ id, points }) => <polygon key={id} data-editor-only="true" aria-hidden="true" pointerEvents="none"
           points={points.map(p => `${p.x},${p.y}`).join(' ')} fill="var(--warning-soft)" fillOpacity={.65}
           stroke="var(--warning-soft-foreground)" strokeWidth={1.5 / view.zoom} strokeDasharray={`${5 / view.zoom} ${3 / view.zoom}`}/>)}
-        {rooms.map((room, index) => { const p = room.label ?? room.center; return <g key={`label-${room.id}`} data-room-label="true" pointerEvents="none" transform={`translate(${p.x} ${p.y})`} fill="#515a52" fontFamily="system-ui, sans-serif" textAnchor="middle"><text data-room-name="true" y={(view.zoom < .35 ? 2 : -2) / view.zoom} fontSize={(view.zoom < .35 ? 8 : 11) / view.zoom} fontWeight={500}>{room.label?.name ?? `Комната ${index + 1}`}</text><text data-room-area="true" display={view.zoom < .35 ? 'none' : undefined} y={11 / view.zoom} fontSize={9 / view.zoom} fill="#626b63">{squareMeters(room.area)} м²</text></g>; })}
-        {dimensions && plan.walls.length > 0 && <><Dimension a={{ x: bounds.minX, y: bounds.minY }} b={{ x: bounds.maxX, y: bounds.minY }} offset={-50 / view.zoom} zoom={view.zoom}/><Dimension a={{ x: bounds.minX, y: bounds.maxY }} b={{ x: bounds.minX, y: bounds.minY }} offset={-50 / view.zoom} zoom={view.zoom}/></>}
+        {rooms.map((room, index) => {
+          const p = room.label ?? room.center;
+          const name = room.label?.name || `Комната ${index + 1}`;
+          const compact = view.zoom < .35;
+          const font = compact ? 8 : 11;
+          const halfWidth = room.vertices.reduce((nearest, a, i) => {
+            const b = room.vertices[(i + 1) % room.vertices.length];
+            if ((a.y > p.y) === (b.y > p.y)) return nearest;
+            const x = a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y);
+            return Math.min(nearest, Math.abs(x - p.x));
+          }, Infinity);
+          const maxText = Math.max(20 / view.zoom, 2 * halfWidth - 24);
+          const fitName = name.length * font * .55 / view.zoom > maxText;
+          return <g key={`label-${room.id}`} data-room-label="true" pointerEvents="none"
+            transform={`translate(${p.x} ${p.y})`} fill="#343f3b" fontFamily="system-ui, sans-serif" textAnchor="middle"
+            paintOrder="stroke" stroke="#fff" strokeOpacity={.8} strokeWidth={2 / view.zoom} strokeLinejoin="round">
+            <text data-room-name="true" y={(compact ? 2 : -2) / view.zoom} fontSize={font / view.zoom} fontWeight={500}
+              textLength={fitName ? maxText : undefined} lengthAdjust={fitName ? 'spacingAndGlyphs' : undefined}>{name}</text>
+            <text data-room-area="true" display={compact ? 'none' : undefined} y={11 / view.zoom} fontSize={9 / view.zoom} fill="#48524c">{squareMeters(room.area)} м²</text>
+          </g>;
+        })}
+        {dimensions && plan.walls.length > 0 && <><Dimension a={{ x: bounds.minX, y: bounds.minY }} b={{ x: bounds.maxX, y: bounds.minY }} offset={(size.width < 520 ? -30 : -50) / view.zoom} zoom={view.zoom}/><Dimension a={{ x: bounds.minX, y: bounds.maxY }} b={{ x: bounds.minX, y: bounds.minY }} offset={(size.width < 520 ? -30 : -50) / view.zoom} zoom={view.zoom}/></>}
         {catalogPreview && <g data-editor-only="true" data-catalog-preview="true" pointerEvents="none" transform={`translate(${catalogPreview.x} ${catalogPreview.y})`} opacity={.8}>
-          <FurnitureGlyph item={catalogPreview}/>
+          <FurnitureGlyph item={catalogPreview} style={furnitureStyle(plan)}/>
           <rect x={-catalogPreview.width / 2 - 3 / view.zoom} y={-catalogPreview.depth / 2 - 3 / view.zoom} width={catalogPreview.width + 6 / view.zoom} height={catalogPreview.depth + 6 / view.zoom} rx={4 / view.zoom} fill="none" stroke="var(--accent)" strokeWidth={1.5 / view.zoom} strokeDasharray={`${5 / view.zoom} ${3 / view.zoom}`}/>
         </g>}
         {selectedWall && !passageMode && <g data-editor-only="true"><Dimension a={plan.nodes[selectedWall.a]} b={plan.nodes[selectedWall.b]} offset={-25 / view.zoom - selectedWall.thickness / 2} zoom={view.zoom} color="var(--accent)"/>{[selectedWall.a, selectedWall.b].map(id => <circle key={id} data-node={id} cx={plan.nodes[id].x} cy={plan.nodes[id].y} r={6 / view.zoom} fill="#ffffff" stroke="var(--accent)" strokeWidth={2 / view.zoom} style={{ cursor: 'crosshair' }}/>)}</g>}

@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { Button, Label, NumberField, Tooltip } from '@heroui/react';
 import type { ButtonProps } from '@heroui/react';
 import { clamp, round } from '../geometry';
@@ -16,17 +15,16 @@ export function DimensionField({ label, value, onChange, min = 0, max = 10000, s
   label: string; value: number; onChange: (value: number) => void;
   min?: number; max?: number; suffix?: string; step?: number;
 }) {
-  const [draft, setDraft] = useState(value);
-  const [editing, setEditing] = useState(false);
-  useEffect(() => { if (!editing) setDraft(round(value, .1)); }, [value, editing]);
-  const commit = () => {
-    if (Number.isFinite(draft) && draft !== round(value, .1)) onChange(clamp(draft, min, max));
-    setEditing(false);
+  const displayed = round(value, .1);
+  const commit = (next: number) => {
+    if (!Number.isFinite(next)) return;
+    const valid = clamp(next, min, max);
+    if (valid !== displayed) onChange(valid);
   };
   return (
-    <NumberField variant="secondary" className="dimension-field" value={draft} onChange={setDraft} minValue={min} maxValue={max}
-      step={step} formatOptions={{ useGrouping: false, maximumFractionDigits: 1 }}
-      onFocus={() => setEditing(true)} onBlur={commit}>
+    <NumberField variant="secondary" className="dimension-field" value={displayed} onChange={commit}
+      minValue={min} maxValue={max} step={step} commitBehavior="validate"
+      formatOptions={{ useGrouping: false, maximumFractionDigits: 1 }}>
       <Label>{label}</Label>
       <NumberField.Group>
         <NumberField.Input aria-label={label} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />

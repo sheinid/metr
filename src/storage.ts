@@ -1,6 +1,7 @@
 import type { Project, Plan, FurnitureKind } from './model.ts';
 import { CATALOG } from './model.ts';
 import { isImprovement } from './planner/contracts.ts';
+import { isStyleId } from './interior.ts';
 import { isPassage } from './passages.ts';
 
 export const STORAGE_KEY = 'metr.project.v1';
@@ -14,6 +15,8 @@ function validPlan(value: unknown): value is Plan {
   if (!object(value) || !text(value.id) || !text(value.name) || !object(value.nodes)) return false;
   if (!Array.isArray(value.walls) || !Array.isArray(value.openings) || !Array.isArray(value.furniture) || !Array.isArray(value.labels)) return false;
   if (Object.keys(value.nodes).length > 10000 || value.walls.length > 5000 || value.furniture.length > 3000 || value.openings.length > 3000 || value.labels.length > 2000) return false;
+  if (value.interior !== undefined && (!object(value.interior) ||
+    !Object.entries(value.interior).every(([layer, id]) => ['furniture', 'walls', 'floor'].includes(layer) && isStyleId(id)))) return false;
   const nodes = value.nodes;
   if (!Object.entries(nodes).every(([id, p]) => text(id) && object(p) && finite(p.x) && finite(p.y))) return false;
   const wallIds = new Set<string>();
@@ -21,6 +24,7 @@ function validPlan(value: unknown): value is Plan {
     if (!object(w) || !text(w.id) || wallIds.has(w.id) || !text(w.a) || !text(w.b) || w.a === w.b || !Object.hasOwn(nodes, w.a) || !Object.hasOwn(nodes, w.b) || !finite(w.thickness, 1, 200)) return false;
     const a = nodes[w.a] as { x: number; y: number }, b = nodes[w.b] as { x: number; y: number };
     if (Math.hypot(a.x - b.x, a.y - b.y) < 0.1) return false;
+    if (w.style !== undefined && !isStyleId(w.style)) return false;
     wallIds.add(w.id);
   }
   const openingIds = new Set<string>();
@@ -35,11 +39,13 @@ function validPlan(value: unknown): value is Plan {
   const furnitureIds = new Set<string>();
   for (const f of value.furniture) {
     if (!object(f) || !text(f.id) || furnitureIds.has(f.id) || !kinds.has(f.kind as FurnitureKind) || !text(f.name) || !finite(f.x) || !finite(f.y) || !finite(f.width, 1, 10000) || !finite(f.depth, 1, 10000) || !finite(f.rotation, -36000, 36000) || !color(f.color) || !text(f.url, MAX_PRODUCT_URL_LENGTH)) return false;
+    if ((f.style !== undefined && !isStyleId(f.style)) || (f.styleColor !== undefined && !color(f.styleColor))) return false;
     furnitureIds.add(f.id);
   }
   const labelIds = new Set<string>();
   for (const l of value.labels) {
     if (!object(l) || !text(l.id) || labelIds.has(l.id) || !text(l.name) || !finite(l.x) || !finite(l.y) || !color(l.color)) return false;
+    if ((l.style !== undefined && !isStyleId(l.style)) || (l.styleColor !== undefined && !color(l.styleColor))) return false;
     labelIds.add(l.id);
   }
   if (value.improvement !== undefined && !isImprovement(value.improvement)) return false;

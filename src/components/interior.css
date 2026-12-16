@@ -1,0 +1,75 @@
+.interior-entry { flex-shrink: 0; gap: 6px; }
+.finish-control.button {
+  display: flex; flex-shrink: 0; justify-content: flex-start; gap: 10px; height: auto; width: 100%; padding: 8px;
+  margin-bottom: 16px; text-align: left; border: 1px solid var(--border); background: var(--surface);
+}
+.finish-control.button:hover { border-color: var(--accent); background: var(--background); }
+.style-photo { display: block; flex-shrink: 0; width: 60px; height: 44px; border-radius: 5px; overflow: hidden; }
+.style-photo > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.style-mixed { display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.finish-summary { display: grid; flex: 1; min-width: 0; gap: 2px; color: var(--foreground); font-weight: 500; }
+.finish-summary > small { font-size: 11px; font-weight: 400; color: var(--muted); }
+.finish-summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finish-control > svg { flex-shrink: 0; color: var(--muted); }
+.finish-control + .property-section { padding-top: 0; }
+.interior-container.modal__container { width: 100%; padding: 20px; }
+.interior-dialog.modal__dialog { width: 100%; max-width: 800px; padding: 24px; gap: 0; }
+.interior-dialog .modal__header { padding: 0; gap: 4px; padding-right: 32px; }
+.interior-dialog .modal__heading { font-size: 21px; line-height: 1.25; }
+.interior-subject { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--muted); }
+.interior-scopes { flex-shrink: 0; margin-top: 20px; }
+.interior-scopes .toggle-button { font-size: 13px; min-height: 36px; padding-inline: 16px; }
+.interior-dialog .modal__body { padding: 16px 3px 4px; margin-inline: -3px; }
+.interior-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.interior-option {
+  position: relative; display: flex; flex-direction: column; padding: 0 0 12px; text-align: left; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--foreground); overflow: hidden; cursor: pointer;
+}
+.interior-option:hover { border-color: var(--accent); }
+.interior-option:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.interior-option[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.interior-option > .style-photo { width: 100%; height: auto; aspect-ratio: 1.64; border-radius: 0; }
+.interior-option-name { margin: 10px 12px 0; font-size: 14px; font-weight: 550; line-height: 20px; }
+.interior-description { margin: 2px 12px 0; color: var(--muted); font-size: 12px; line-height: 17px; }
+.interior-check { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; color: var(--accent-foreground); background: var(--accent); box-shadow: 0 0 0 2px white; }
+.interior-dialog .modal__footer { gap: 8px; padding: 16px 0 0; }
+.interior-dialog .modal__footer .button { border-radius: var(--radius); font-size: 13px; gap: 6px; }
+.interior-dialog .modal__footer .button:first-child { margin-right: auto; }
+.walkthrough-styles.button { margin-left: auto; gap: 6px; height: 40px; }
+.walkthrough-style-menu .menu-item { gap: 10px; min-width: 240px; }
+.walkthrough-style-menu .style-photo { width: 54px; height: 36px; }
+@media (max-width: 1120px) {
+  .variant-actions:has(.compare-control) .interior-entry > span { display: none; }
+}
+@media (max-width: 760px) {
+  .interior-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .interior-dialog.modal__dialog { max-width: 540px; padding: 16px; }
+  .interior-container.modal__container { padding: 8px; }
+  .interior-scopes { width: 100%; display: grid; grid-template-columns: 1.35fr 1.2fr 1fr .8fr; margin-top: 14px; }
+  .interior-scopes .toggle-button { width: 100%; padding-inline: 4px; min-width: 0; font-size: 12px; }
+  .interior-option-name { font-size: 12px; margin: 8px 8px 0; line-height: 16px; }
+  .interior-description { margin: 2px 8px 0; font-size: 11px; line-height: 14px; }
+  .interior-option { padding-bottom: 8px; }
+  .interior-dialog .modal__footer { padding-top: 12px; gap: 4px; }
+  .interior-dialog .modal__footer .button { padding-inline: 12px; min-width: 0; }
+  .interior-dialog .modal__footer .button:nth-child(2) > span { display: none; }
+}
+@media (max-width: 620px) {
+  .interior-entry.button { min-width: 36px; padding-inline: 8px; }
+  .variant-actions:has(.compare-control) { gap: 0; padding-inline: 4px; }
+  .variant-actions:has(.planner-entry) .interior-entry > span, .walkthrough-styles.button > span { display: none; }
+  .walkthrough-styles.button { min-width: 0; padding-inline: 10px; flex-shrink: 0; height: 44px; }
+  .walkthrough-header.modal__header { gap: 8px; }
+  .walkthrough-close.button { padding-inline: 12px; gap: 4px; }
+  .interior-option > .style-photo { aspect-ratio: 1.85; }
+}
+@media (max-width: 365px) {
+  .interior-container.modal__container { padding: 4px; }
+  .interior-dialog.modal__dialog { padding: 12px; }
+  .interior-option-name { font-size: 11px; margin-inline: 5px; }
+  .interior-description { display: none; }
+  .interior-grid { gap: 8px; }
+  .interior-dialog .modal__footer .button { padding-inline: 9px; }
+  .walkthrough-heading .modal__heading { font-size: 15px; }
+  .walkthrough-close.button { padding-inline: 8px; }
+}

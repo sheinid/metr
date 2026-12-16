@@ -1,27 +1,128 @@
 import type { Furniture } from '../model';
-export function FurnitureGlyph({ item, ghost = false }: { item: Furniture; ghost?: boolean }) {
-  const w = item.width, h = item.depth, x = -w / 2, y = -h / 2;
-  const stroke = '#665f53', fill = item.color;
+import { furnitureColor } from '../interior';
+import type { InteriorStyle } from '../interior';
+
+export function FurnitureGlyph({ item, style }: { item: Furniture; style: InteriorStyle }) {
+  const { width: w, depth: h } = item, x = -w / 2, y = -h / 2;
+  const fill = furnitureColor(style, item);
+  const stroke = style.id === 'original' ? '#665f53' : style.planWall;
   const common = { stroke, strokeWidth: 1.5, fill, strokeLinejoin: 'round' as const };
+  const accent = style.accent;
+  const linen = style.linen;
+  const radius = Math.min(w, h) * (style.id === 'loft' ? .025 : style.id === 'deco' ? .24 : .105);
+  const side = Math.min(w, h);
+  const small = Math.min(1, side / 32);
   let shape;
   switch (item.kind) {
     case 'sofa': case 'chair': {
       const arm = Math.min(18, w * .14), back = Math.min(20, h * .22);
-      shape = <><rect x={x} y={y} width={w} height={h} rx={10} {...common}/><rect x={x + arm} y={y + back} width={w - arm * 2} height={h - back - 6} rx={5} fill={fill} stroke={stroke} strokeWidth={1}/><path d={`M${x + arm} ${y + back}V${y + h - 5}M${-x - arm} ${y + back}V${y + h - 5}`} stroke={stroke} fill="none"/>{item.kind === 'sofa' && <path d={`M0 ${y + back}V${y + h - 8}`} stroke={stroke} strokeWidth={.8}/>}</>; break;
+      const n = item.kind === 'chair' ? 1 : style.id === 'deco' ? 4 : style.id === 'scandi' ? 3 : 2;
+      const seat = (w - 2 * arm) / n;
+      const pillow = Math.min(h * .31, seat * .62);
+      shape = <>
+        <rect x={x} y={y} width={w} height={h} rx={radius} {...common} />
+        {Array.from({ length: n }, (_, i) => <g key={i}>
+          <rect x={x + arm + seat * (i + .012)} y={y + back} width={seat * .976} height={(h - back) * .96}
+            rx={radius * .55} stroke={stroke} strokeWidth={1} fill="#ffffff" fillOpacity={.13} />
+          <rect x={x + arm + seat * (i + .022)} y={y + back * .22} width={seat * .956} height={back * .86}
+            rx={radius * .5} stroke={stroke} strokeWidth={.9} fill={fill} />
+        </g>)}
+        {item.kind === 'sofa' && [-1, 1].map(s => (
+          <g key={s} transform={`translate(${s * (w / 2 - arm - pillow * .64)} ${y + back + pillow * .42}) rotate(${s * 18})`}>
+            <rect x={-pillow / 2} y={-pillow / 2} width={pillow} height={pillow} rx={pillow * .18}
+              fill={s > 0 ? accent : linen} stroke={stroke} strokeWidth={.8} />
+            <path d={`M${-pillow * .35} ${pillow * .17}h${pillow * .7}`} stroke={stroke} opacity={.45} />
+          </g>
+        ))}
+      </>;
+      break;
     }
-    case 'bed': shape = <><rect x={x - 2} y={y - 3} width={w + 4} height={h + 6} rx={5} {...common}/><rect x={x + 5} y={y + 7} width={w - 10} height={h - 14} rx={5} fill="#f8f6ee" stroke={stroke} strokeWidth={1}/><rect x={x + 5} y={y + h * .28} width={w - 10} height={h * .65} rx={4} fill={fill} stroke={stroke} strokeWidth={.8}/><path d={`M${x + 8} ${y + h * .37}H${-x - 8}`} fill="none" stroke={stroke} opacity={.4}/>{[.25,.75].map(n => <rect key={n} x={x + w * n - w * .19} y={y + 12} width={w * .38} height={h * .17} rx={6} fill="#fffdf7" stroke={stroke} strokeWidth={.8}/>)}</>; break;
-    case 'dining': shape = <>{[-1,1].flatMap(side => [-.25,.25].map(pos => <rect key={`${side}-${pos}`} x={w * pos - 18} y={side === -1 ? y - 15 : -y - 10} width={36} height={25} rx={7} fill="#d8cfc0" stroke={stroke} strokeWidth={1}/>))}<rect x={x} y={y} width={w} height={h} rx={Math.min(18, h / 4)} {...common}/><rect x={x + 8} y={y + 8} width={w - 16} height={h - 16} rx={12} fill="none" stroke={stroke} opacity={.18}/></>; break;
-    case 'desk': shape = <><rect x={x} y={y} width={w} height={h} rx={3} {...common}/><rect x={-w*.18} y={y+6} width={w*.36} height={h*.34} rx={2} fill="#dce4e1" stroke={stroke}/><path d={`M${-w*.12} ${y+h*.55}h${w*.24}`} stroke={stroke} strokeWidth={3}/></>; break;
-    case 'lamp': shape = <><circle r={Math.min(w,h)/2-1} {...common}/><circle r={Math.min(w,h)*.16} fill="#fffdf7" stroke={stroke}/></>; break;
-    case 'shelf': shape = <><rect x={x} y={y} width={w} height={h} rx={2} {...common}/>{[1,2].map(i=><path key={i} d={`M${x+w*i/3} ${y+2}v${h-4}`} stroke={stroke} opacity={.5}/>)}</>; break;
-    case 'table': shape = <><rect x={x} y={y} width={w} height={h} rx={Math.min(18, h / 3)} {...common}/><rect x={x + 5} y={y + 5} width={Math.max(1,w - 10)} height={Math.max(1,h - 10)} rx={10} fill="none" stroke={stroke} opacity={.2}/></>; break;
-    case 'wardrobe': shape = <><rect x={x} y={y} width={w} height={h} rx={2} {...common}/>{Array.from({ length: Math.max(1, Math.floor(w / 60)) - 1 }, (_, i) => <path key={i} d={`M${x + (i + 1) * w / Math.max(1, Math.floor(w / 60))} ${y}V${-y}`} stroke={stroke} opacity={.4}/>)}<path d={`M${x + 8} ${-y - 6}H${-x - 8}`} stroke={stroke} strokeWidth={2} opacity={.5}/></>; break;
-    case 'kitchen': shape = <><rect x={x} y={y} width={w} height={h} rx={3} {...common}/><rect x={x + w * .12} y={y + 8} width={Math.min(45,w * .25)} height={Math.max(8,h - 16)} rx={7} fill="#edf0ec" stroke={stroke}/><circle cx={x + w * .12 + 22} cy={y + h / 2} r={3} fill={stroke}/>{w > 100 && <><rect x={x + w * .64} y={y + 7} width={Math.min(48, w * .28)} height={h - 14} rx={3} fill="#797b73"/>{[0,1].flatMap(i => [0,1].map(j => <circle key={`${i}-${j}`} cx={x + w * .64 + 13 + i * 22} cy={y + 19 + j * Math.max(10,h - 38)} r={6} stroke="#d9dcd3" fill="none"/>))}</>}</>; break;
-    case 'fridge': shape = <><rect x={x} y={y} width={w} height={h} rx={4} {...common}/><path d={`M${x + 5} ${y + h * .3}H${-x - 5}M${-x - 8} ${y + 6}v${h * .17}M${-x - 8} ${y + h * .4}v${h * .4}`} stroke={stroke} opacity={.6}/></>; break;
-    case 'bath': shape = <><rect x={x} y={y} width={w} height={h} rx={8} {...common}/><rect x={x + 8} y={y + 10} width={Math.max(1,w - 16)} height={Math.max(1,h - 20)} rx={Math.min(28,w / 3)} fill="#f8fbf9" stroke={stroke} strokeWidth={1}/><circle cx={0} cy={y + 25} r={3} fill={stroke}/></>; break;
-    case 'sink': shape = <><rect x={x} y={y} width={w} height={h} rx={5} {...common}/><ellipse cx={0} cy={3} rx={w * .34} ry={h * .29} fill="#f8fbf9" stroke={stroke}/><path d={`M0 ${y + 4}v${h * .24}`} stroke={stroke} strokeWidth={3} strokeLinecap="round"/></>; break;
-    case 'toilet': shape = <><rect x={x} y={y} width={w} height={h * .3} rx={4} {...common}/><ellipse cx={0} cy={h * .12} rx={w * .43} ry={h * .37} fill="#fafcf9" stroke={stroke} strokeWidth={1.5}/><ellipse cx={0} cy={h * .13} rx={w * .27} ry={h * .24} fill="#dde8e5" stroke={stroke} strokeWidth={.7}/></>; break;
-    case 'plant': shape = <><circle r={w * .28} {...common}/>{[0,1,2,3,4,5].map(i => <ellipse key={i} cx={0} cy={-h * .23} rx={w * .16} ry={h * .28} transform={`rotate(${i * 60})`} fill={i % 2 ? '#a2b798' : '#b9c9ae'} stroke="#6e8969" strokeWidth={1}/>)}</>; break;
+    case 'bed':
+      shape = <>
+        <rect x={x} y={y} width={w} height={h} rx={radius * .4} {...common} fill={style.wood} />
+        <rect x={x * .94} y={y * .91} width={w * .94} height={h * .93} rx={radius * .36} fill={linen} stroke={stroke} />
+        <rect x={x * .96} y={y + h * .29} width={w * .96} height={h * .69} rx={radius * .28} {...common} />
+        <rect x={x * .95} y={y + h * .3} width={w * .95} height={h * .085} rx={2} fill="#fff" fillOpacity={.17} />
+        <rect x={x * .97} y={h * .23} width={w * .97} height={h * .145} fill={accent} rx={2} />
+        {[-1, 1].map(s => <rect key={s} x={w * (.224 * s - .203)} y={y + h * .08}
+          width={w * .406} height={h * .17} rx={radius * .32} fill="#fffdf7" stroke={stroke} strokeWidth={.8} />)}
+      </>;
+      break;
+    case 'dining': {
+      const cw = Math.min(36, w * .35), ch = Math.min(25, h * .35);
+      shape = <>
+        {[-1, 1].flatMap(s => [-.25, .25].map(pos => <rect key={`${s}-${pos}`}
+          x={w * pos - cw / 2} y={s * (h / 2 + ch * .1) - ch / 2} width={cw} height={ch}
+          rx={ch * .26} fill={style.fabric} stroke={stroke} />))}
+        <rect x={x} y={y} width={w} height={h} rx={radius} {...common} />
+        {[-1, 1].flatMap(s => [-.25, .25].map(pos => <circle key={`${s}-${pos}`}
+          cx={w * pos} cy={s * h * .29} r={Math.min(11, h * .13, w * .1)} fill={linen} stroke={stroke} strokeWidth={.7} />))}
+        <circle r={side * .085} fill={accent} />
+      </>;
+      break;
+    }
+    case 'desk':
+      shape = <>
+        <rect x={x} y={y} width={w} height={h} rx={3} {...common} />
+        <rect x={-w * .2} y={y + h * .16} width={w * .4} height={h * .18} rx={2} fill={style.metal} />
+        <rect x={-w * .15} y={h * .05} width={w * .3} height={h * .18} rx={1} fill={linen} stroke={stroke} />
+      </>;
+      break;
+    case 'lamp':
+      shape = <><circle r={side * .48} {...common} /><circle r={side * .32} fill={linen} stroke={stroke} /><circle r={side * .11} fill={style.metal} /></>;
+      break;
+    case 'shelf':
+    case 'wardrobe': {
+      const count = Math.min(15, Math.max(1, Math.round(w / (item.kind === 'shelf' ? 32 : 60))));
+      shape = <>
+        <rect x={x} y={y} width={w} height={h} rx={2} {...common} />
+        {Array.from({ length: count }, (_, i) => <g key={i} transform={`translate(${x + w * i / count} 0)`}>
+          {i > 0 && <path d={`M0 ${y}v${h}`} stroke={stroke} strokeOpacity={.65} />}
+          <rect x={w / count * .12} y={h * .32} width={w / count * .76} height={h * .08} fill={style.metal} opacity={.78} />
+        </g>)}
+      </>;
+      break;
+    }
+    case 'table':
+      shape = <>
+        <rect x={x} y={y} width={w} height={h} rx={style.id === 'coastal' || style.id === 'deco' ? w / 2 : radius} ry={style.id === 'coastal' || style.id === 'deco' ? h / 2 : radius} {...common} />
+        <g transform={`translate(${-w * .15} 0) rotate(-12)`}>
+          <rect x={-w * .12} y={-h * .22} width={w * .24} height={h * .44} rx={1} fill={linen} stroke={stroke} />
+          <rect x={-w * .09} y={-h * .16} width={w * .18} height={h * .18} fill={accent} />
+        </g>
+        <circle cx={w * .17} r={side * .11} fill={style.stone} stroke={stroke} strokeWidth={.9} />
+      </>;
+      break;
+    case 'kitchen': {
+      const sink = Math.min(45, w * .27), hob = Math.min(52, w * .24);
+      shape = <>
+        <rect x={x} y={y} width={w} height={h} rx={3} {...common} />
+        <rect x={x} y={y} width={w} height={h * .83} rx={2} fill={style.stone} stroke={stroke} />
+        <rect x={-w * .27 - sink / 2} y={-h * .31} width={sink} height={h * .57} rx={5} fill="#d0dfde" stroke={stroke} />
+        <circle cx={-w * .27} r={3 * small} fill={stroke} />
+        {w > 100 && <g transform={`translate(${w * .23} 0)`}>
+          <rect x={-hob / 2} y={-h * .35} width={hob} height={h * .65} rx={3} fill="#454947" />
+          {[-1, 1].flatMap(i => [-1, 1].map(j => <circle key={`${i}-${j}`} cx={i * hob * .24}
+            cy={h * (j * .16 - .025)} r={Math.min(h * .115, hob * .14)} stroke="#d9dcd3" fill="none" />))}
+        </g>}
+      </>;
+      break;
+    }
+    case 'fridge':
+      shape = <><rect x={x} y={y} width={w} height={h} rx={4} {...common} /><path d={`M${x * .85} ${h * .36}h${w * .85}M${x * .7} ${h * .43}h${w * .28}`} stroke={stroke} /></>;
+      break;
+    case 'bath':
+      shape = <><rect x={x} y={y} width={w} height={h} rx={8} {...common} /><rect x={x * .8} y={y * .88} width={w * .8} height={h * .88} rx={side * .32} fill="#f8fbf9" stroke={stroke} /><circle cy={y * .7} r={3 * small} fill={stroke} /></>;
+      break;
+    case 'sink':
+      shape = <><rect x={x} y={y} width={w} height={h} rx={8} {...common} /><ellipse cy={h * .07} rx={w * .34} ry={h * .29} fill="#f8fbf9" stroke={stroke} /><path d={`M0 ${y * .85}v${h * .24}`} stroke={stroke} strokeWidth={3} strokeLinecap="round" /></>;
+      break;
+    case 'toilet':
+      shape = <><rect x={x} y={y} width={w} height={h * .3} rx={4} {...common} /><ellipse cy={h * .12} rx={w * .43} ry={h * .37} fill="#fafcf9" stroke={stroke} strokeWidth={1.5} /><ellipse cy={h * .13} rx={w * .27} ry={h * .24} fill="#dde8e5" stroke={stroke} strokeWidth={.7} /></>;
+      break;
+    case 'plant':
+      shape = <><circle r={side * .28} fill={style.wood} stroke={stroke} />{Array.from({ length: 8 }, (_, i) => <ellipse key={i} cy={-side * .22} rx={side * .118} ry={side * .26} transform={`rotate(${i * 45})`} fill={i % 2 ? fill : '#80a36c'} stroke="#46664b" strokeWidth={.8} />)}</>;
+      break;
   }
-  return <g opacity={ghost ? .28 : 1}>{shape}</g>;
+  return <g>{shape}</g>;
 }
